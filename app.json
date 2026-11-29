@@ -1,0 +1,51 @@
+{
+  "expo": {
+    "name": "Tracky",
+    "slug": "tracky",
+    "icon": "./assets/tracky-icon.png",
+    "scheme": "tracky",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#000000",
+    "plugins": [
+      "expo-router",
+      "expo-status-bar",
+      "expo-notifications",
+      "expo-secure-store",
+      [
+        "expo-sqlite",
+        {
+          "useSQLCipher": true
+        }
+      ]
+    ],
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.tracky.expensetracker",
+      "infoPlist": {
+        "NSFaceIDUsageDescription": "Tracky uses Face ID only to unlock your expense tracker on this device."
+      }
+    },
+    "android": {
+      "package": "com.tracky.expensetracker",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/tracky-icon.png",
+        "backgroundColor": "#0D1822"
+      }
+    },
+    "experiments": {
+      "typedRoutes": false
+    },
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "899c71d5-7d57-402a-9be8-76f44903c3ec"
+      }
+    }
+  }
+}
