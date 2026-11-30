@@ -11,6 +11,8 @@ export type SpendingReport = {
   through: string;
   currencyCode: string;
   totalMinor: number;
+  expenseMinor: number;
+  refundMinor: number;
   incomeMinor: number;
   averageMinor: number;
   projectedMinor: number | null;
@@ -48,6 +50,8 @@ export function createSpendingReport(input: {
   const categories = new Map<string, ReportCategory>();
   const payments = new Map<PaymentMethod, ReportPaymentMethod>();
   let totalMinor = 0;
+  let expenseMinor = 0;
+  let refundMinor = 0;
   let incomeMinor = 0;
 
   for (const transaction of input.transactions) {
@@ -59,6 +63,8 @@ export function createSpendingReport(input: {
     const isRefund = transaction.kind === 'credit';
     const amount = isRefund ? -transaction.amountMinor : transaction.amountMinor;
     totalMinor += amount;
+    if (isRefund) refundMinor += transaction.amountMinor;
+    else expenseMinor += transaction.amountMinor;
 
     const category = categories.get(transaction.categoryId);
     if (category) category.amountMinor += amount;
@@ -93,6 +99,8 @@ export function createSpendingReport(input: {
     through: input.through,
     currencyCode: input.currencyCode,
     totalMinor,
+    expenseMinor,
+    refundMinor,
     incomeMinor,
     averageMinor: Math.round(totalMinor / Math.max(1, input.averageDays)),
     projectedMinor: input.projectedMinor,
@@ -146,9 +154,20 @@ export function spendingReportCsv(report: SpendingReport, options: Partial<Repor
       const date = new Date(item.occurredAt);
       const transaction = [`${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`, date.toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit' }), item.category];
       if (includeNotes) transaction.push(item.note ?? '');
-      rows.push([...transaction, (item.amountMinor / 100).toFixed(2), report.currencyCode, item.kind, paymentLabel(item.paymentMethod)]);
+      rows.push([...transaction, (item.amountMinor / 100).toFixed(2), report.currencyCode, item.kind, item.kind === 'income' ? '' : paymentLabel(item.paymentMethod)]);
     }
   }
+  rows.push(
+    [],
+    ['Period-end summary'],
+    ['Metric', 'Amount', 'Currency'],
+    ['Total income', (report.incomeMinor / 100).toFixed(2), report.currencyCode],
+    ['Total expenses', (report.expenseMinor / 100).toFixed(2), report.currencyCode],
+    ['Refunds', (report.refundMinor / 100).toFixed(2), report.currencyCode],
+    ['Net expenses', (report.totalMinor / 100).toFixed(2), report.currencyCode],
+    ['Net balance (period cash flow)', ((report.incomeMinor - report.totalMinor) / 100).toFixed(2), report.currencyCode],
+    ['Balance basis', 'Selected report period only; opening account balances are not included.', ''],
+  );
   return `\uFEFF${rows.map(row => row.map(escapeCsvCell).join(',')).join('\r\n')}`;
 }
 
@@ -184,7 +203,7 @@ export function spendingReportHtml(report: SpendingReport, options: Partial<Repo
   const transactions = report.transactions.map(item => {
     const date = new Date(item.occurredAt);
     const dateText = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-    return `<tr><td>${dateText}<br><small>${escapeHtml(date.toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit' }))}</small></td><td>${escapeHtml(item.category)}</td>${includeNotes ? `<td>${escapeHtml(item.note ?? '')}</td>` : ''}<td>${item.kind === 'income' ? 'Income' : item.kind === 'credit' ? 'Refund' : 'Expense'}</td><td>${escapeHtml(paymentLabel(item.paymentMethod))}</td><td class="right">${escapeHtml(money(item.amountMinor, report.currencyCode))}</td></tr>`;
+    return `<tr><td>${dateText}<br><small>${escapeHtml(date.toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit' }))}</small></td><td>${escapeHtml(item.kind === 'income' ? 'Income' : item.category)}</td>${includeNotes ? `<td>${escapeHtml(item.note ?? '')}</td>` : ''}<td>${item.kind === 'income' ? 'Income' : item.kind === 'credit' ? 'Refund' : 'Expense'}</td><td>${item.kind === 'income' ? '—' : escapeHtml(paymentLabel(item.paymentMethod))}</td><td class="right">${escapeHtml(money(item.amountMinor, report.currencyCode))}</td></tr>`;
   }).join('');
   const paymentRows = report.paymentMethods.map(item => `<tr><td>${escapeHtml(paymentLabel(item.method))}</td><td class="right">${escapeHtml(money(item.expenseMinor, report.currencyCode))}</td><td class="right">${escapeHtml(money(item.refundMinor, report.currencyCode))}</td><td class="right">${escapeHtml(money(item.expenseMinor - item.refundMinor, report.currencyCode))}</td><td class="right">${item.expenseCount} / ${item.refundCount}</td></tr>`).join('');
   const budgetSummary = report.budgetMinor === null ? 'No budget set' : `${escapeHtml(money(report.budgetRemainingMinor ?? 0, report.currencyCode))} remaining of ${escapeHtml(money(report.budgetMinor, report.currencyCode))}`;
@@ -194,12 +213,14 @@ export function spendingReportHtml(report: SpendingReport, options: Partial<Repo
   const transactionSection = includeTransactions
     ? `<section class="table-section"><h2>Transactions</h2><table><thead><tr><th>Date</th><th>Category</th>${includeNotes ? '<th>Note</th>' : ''}<th>Type</th><th>Payment method</th><th class="right">Amount</th></tr></thead><tbody>${transactions || `<tr><td colspan="${includeNotes ? 6 : 5}">No transactions in this period.</td></tr>`}</tbody></table></section>`
     : '';
+  const closingSummary = `<section class="closing-summary"><div class="summary-heading"><h2>Period-end summary</h2><span>${escapeHtml(report.period)} closing figures</span></div><div class="summary-grid"><div class="summary-item"><span>Total income</span><b>${escapeHtml(money(report.incomeMinor, report.currencyCode))}</b></div><div class="summary-item"><span>Total expenses</span><b>${escapeHtml(money(report.expenseMinor, report.currencyCode))}</b></div><div class="summary-item"><span>Refunds</span><b>${escapeHtml(money(report.refundMinor, report.currencyCode))}</b></div><div class="summary-item"><span>Net expenses</span><b>${escapeHtml(money(report.totalMinor, report.currencyCode))}</b></div><div class="summary-item summary-balance"><span>Net balance · period cash flow</span><b>${escapeHtml(money(report.incomeMinor - report.totalMinor, report.currencyCode))}</b></div></div><p class="summary-note">Net balance is income less net expenses for this selected period. It does not include opening account balances and is not a live bank balance.</p></section>`;
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>
-    *{box-sizing:border-box}body{margin:0;background:#f3f5f7;color:#15151a;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;padding:34px}.page{max-width:900px;margin:auto;background:#fff;border-radius:24px;padding:36px;box-shadow:0 12px 40px #1111}h1{font-size:30px;margin:0 0 6px}.sub{color:#666;font-size:14px}.stats{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin:26px 0}.stat{background:#f4f6f7;border-radius:14px;padding:16px}.stat span{display:block;color:#73737a;font-size:12px;margin-bottom:8px}.stat b{font-size:17px}.charts{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin:28px 0}.chart{border:1px solid #e5e7eb;border-radius:18px;padding:20px}.chart h2{font-size:17px;margin:0 0 14px}.pie{display:flex;align-items:center;gap:18px}.pie svg{width:180px;max-width:48%;height:auto}.legend{list-style:none;padding:0;margin:0;flex:1}.legend li{font-size:12px;padding:6px 0;display:flex;align-items:center;gap:7px}.legend i{width:9px;height:9px;border-radius:9px;display:inline-block}.legend b{margin-left:auto}.bars{width:100%;height:${Math.max(64, catCount * 46)}px}table{width:100%;border-collapse:collapse;margin-top:18px;font-size:12px}thead{display:table-header-group}tr{break-inside:avoid;page-break-inside:avoid}th,td{text-align:left;vertical-align:top;border-bottom:1px solid #e8e8ec;padding:10px 7px}th{color:#777;text-transform:uppercase;font-size:10px;letter-spacing:.6px}.right{text-align:right;white-space:nowrap}small{color:#777}.table-section{break-inside:auto;page-break-inside:auto}.table-section h2{break-after:avoid-page;page-break-after:avoid}.foot{margin-top:22px;color:#81818a;font-size:11px}@page{size:A4;margin:16mm 14mm 20mm;@bottom-right{content:"Page " counter(page) " of " counter(pages);font-size:9px;color:#777}}@media(max-width:640px){body{padding:12px}.page{padding:20px}.stats{grid-template-columns:repeat(2,1fr)}.charts{grid-template-columns:1fr}}@media print{body{padding:0;background:#fff}.page{max-width:none;padding:0;border-radius:0;box-shadow:none}.stats,.charts{break-inside:avoid;page-break-inside:avoid}.chart{break-inside:avoid;page-break-inside:avoid}}
+    *{box-sizing:border-box}body{margin:0;background:#f3f5f7;color:#15151a;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;padding:34px}.page{max-width:900px;margin:auto;background:#fff;border-radius:24px;padding:36px;box-shadow:0 12px 40px #1111}h1{font-size:30px;margin:0 0 6px}.sub{color:#666;font-size:14px}.stats{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin:26px 0}.stat{background:#f4f6f7;border-radius:14px;padding:16px}.stat span{display:block;color:#73737a;font-size:12px;margin-bottom:8px}.stat b{font-size:17px}.charts{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin:28px 0}.chart{border:1px solid #e5e7eb;border-radius:18px;padding:20px}.chart h2{font-size:17px;margin:0 0 14px}.pie{display:flex;align-items:center;gap:18px}.pie svg{width:180px;max-width:48%;height:auto}.legend{list-style:none;padding:0;margin:0;flex:1}.legend li{font-size:12px;padding:6px 0;display:flex;align-items:center;gap:7px}.legend i{width:9px;height:9px;border-radius:9px;display:inline-block}.legend b{margin-left:auto}.bars{width:100%;height:${Math.max(64, catCount * 46)}px}table{width:100%;border-collapse:collapse;margin-top:18px;font-size:12px}thead{display:table-header-group}tr{break-inside:avoid;page-break-inside:avoid}th,td{text-align:left;vertical-align:top;border-bottom:1px solid #e8e8ec;padding:10px 7px}th{color:#777;text-transform:uppercase;font-size:10px;letter-spacing:.6px}.right{text-align:right;white-space:nowrap}small{color:#777}.table-section{break-inside:auto;page-break-inside:auto}.table-section h2{break-after:avoid-page;page-break-after:avoid}.closing-summary{margin-top:30px;padding:22px;border:1px solid #dfe5e7;border-radius:18px;background:#f8fafb;break-inside:avoid;page-break-inside:avoid}.summary-heading{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:14px}.summary-heading h2{margin:0;font-size:18px}.summary-heading span,.summary-note{color:#687078;font-size:11px}.summary-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.summary-item{display:flex;justify-content:space-between;gap:12px;padding:12px 14px;border:1px solid #e4e9eb;border-radius:11px;background:#fff}.summary-item span{color:#687078;font-size:12px}.summary-item b{font-size:13px;text-align:right}.summary-balance{grid-column:1/-1;background:#eaf5f2;border-color:#cfe6df}.summary-balance span,.summary-balance b{color:#145c4b;font-weight:700}.summary-note{line-height:1.5;margin:12px 0 0}.foot{margin-top:22px;color:#81818a;font-size:11px}@page{size:A4;margin:16mm 14mm 20mm;@bottom-right{content:"Page " counter(page) " of " counter(pages);font-size:9px;color:#777}}@media(max-width:640px){body{padding:12px}.page{padding:20px}.stats{grid-template-columns:repeat(2,1fr)}.charts{grid-template-columns:1fr}.summary-grid{grid-template-columns:1fr}.summary-balance{grid-column:auto}}@media print{body{padding:0;background:#fff}.page{max-width:none;padding:0;border-radius:0;box-shadow:none}.stats,.charts{break-inside:avoid;page-break-inside:avoid}.chart{break-inside:avoid;page-break-inside:avoid}.closing-summary{break-inside:avoid;page-break-inside:avoid}}
   </style></head><body><main class="page"><h1>Tracky Spending Summary</h1><div class="sub">${escapeHtml(report.period)} · ${escapeHtml(report.from)} to ${escapeHtml(report.through)} · ${escapeHtml(report.currencyCode)}</div>
   <section class="stats"><div class="stat"><span>Net spending</span><b>${escapeHtml(money(report.totalMinor, report.currencyCode))}</b></div><div class="stat"><span>Income</span><b>${escapeHtml(money(report.incomeMinor, report.currencyCode))}</b></div><div class="stat"><span>Net cash flow</span><b>${escapeHtml(money(report.incomeMinor - report.totalMinor, report.currencyCode))}</b></div><div class="stat"><span>${projectionLabel}</span><b>${escapeHtml(money(projectionAmount, report.currencyCode))}</b></div><div class="stat"><span>Daily average</span><b>${escapeHtml(money(report.averageMinor, report.currencyCode))}</b></div></section>
   <section class="charts"><div class="chart"><h2>Category share</h2><div class="pie"><svg viewBox="0 0 200 200" role="img" aria-label="Spending share by category">${donutSvg(report.categories)}<circle cx="100" cy="100" r="43" fill="#fff"/><text x="100" y="96" text-anchor="middle" font-size="11" fill="#777">NET SPEND</text><text x="100" y="117" text-anchor="middle" font-size="13" font-weight="700" fill="#15151a">${escapeHtml(money(report.totalMinor, report.currencyCode))}</text></svg><ul class="legend">${legend || '<li>No category spending</li>'}</ul></div></div><div class="chart"><h2>Category comparison</h2><svg class="bars" viewBox="0 0 520 ${Math.max(64, catCount * 46)}" preserveAspectRatio="none" role="img" aria-label="Bar chart of category spending">${barSvg(report.categories, report.currencyCode)}</svg></div></section>
   <section class="table-section"><h2>Payment method summary</h2><table><thead><tr><th>Method</th><th class="right">Expenses</th><th class="right">Refunds</th><th class="right">Net</th><th class="right">Expense / refund count</th></tr></thead><tbody>${paymentRows || '<tr><td colspan="5">No expense or refund transactions in this period.</td></tr>'}</tbody></table></section>
   ${transactionSection}
+  ${closingSummary}
   <div class="foot">Generated on this device by Tracky. Refunds offset net spending; income is reported separately. This report is a summary, not financial advice.</div></main></body></html>`;
 }

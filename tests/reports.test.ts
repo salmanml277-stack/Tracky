@@ -27,12 +27,45 @@ describe('spending reports', () => {
 
   it('summarizes net spending, income, categories, and payment methods separately', () => {
     assert.equal(report.totalMinor, 400);
+    assert.equal(report.expenseMinor, 500);
+    assert.equal(report.refundMinor, 100);
     assert.equal(report.incomeMinor, 1000);
     assert.equal(report.averageMinor, 200);
     assert.deepEqual(report.categories.map(({ name, amountMinor }) => ({ name, amountMinor })), [{ name: 'Food', amountMinor: 400 }]);
     assert.deepEqual(report.paymentMethods.map(({ method, expenseMinor, refundMinor, expenseCount, refundCount }) => ({ method, expenseMinor, refundMinor, expenseCount, refundCount })), [
       { method: 'cash', expenseMinor: 500, refundMinor: 100, expenseCount: 1, refundCount: 1 },
     ]);
+  });
+
+  it('ends CSV and PDF exports with a period-end financial summary', () => {
+    const csv = spendingReportCsv(report);
+    const csvSummaryIndex = csv.lastIndexOf('"Period-end summary"');
+    assert.ok(csvSummaryIndex > csv.indexOf('"Transactions"'));
+    assert.match(csv, /"Total income","10\.00","USD"/);
+    assert.match(csv, /"Total expenses","5\.00","USD"/);
+    assert.match(csv, /"Refunds","1\.00","USD"/);
+    assert.match(csv, /"Net expenses","4\.00","USD"/);
+    assert.match(csv, /"Net balance \(period cash flow\)","6\.00","USD"/);
+    assert.ok(csv.trimEnd().endsWith('"Balance basis","Selected report period only; opening account balances are not included.",""'));
+
+    const html = spendingReportHtml(report);
+    assert.ok(html.indexOf('<h2>Transactions</h2>') < html.indexOf('<h2>Period-end summary</h2>'));
+    assert.match(html, /Total income/);
+    assert.match(html, /Total expenses/);
+    assert.match(html, /Refunds/);
+    assert.match(html, /Net expenses/);
+    assert.match(html, /Net balance · period cash flow/);
+    assert.match(html, /not a live bank balance/);
+  });
+
+  it('omits category and payment method details for income transactions', () => {
+    const incomeCsvRow = spendingReportCsv(report).split('\r\n').find(row => row.includes('"income"'));
+    assert.ok(incomeCsvRow);
+    assert.match(incomeCsvRow, /"Income","",/);
+    assert.ok(incomeCsvRow.endsWith('"income",""'));
+
+    const html = spendingReportHtml(report);
+    assert.match(html, /<td>Income<\/td><td><\/td><td>Income<\/td><td>—<\/td>/);
   });
 
   it('validates inclusive custom date ranges', () => {

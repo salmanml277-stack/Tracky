@@ -12,19 +12,14 @@
       "expo-router",
       "expo-status-bar",
       "expo-notifications",
-      "expo-secure-store",
-      [
-        "expo-sqlite",
-        {
-          "useSQLCipher": true
-        }
-      ]
+      "expo-sqlite"
     ],
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.tracky.expensetracker",
       "infoPlist": {
-        "NSFaceIDUsageDescription": "Tracky uses Face ID only to unlock your expense tracker on this device."
+        "NSFaceIDUsageDescription": "Tracky uses Face ID only to unlock your expense tracker on this device.",
+        "ITSAppUsesNonExemptEncryption": false
       }
     },
     "android": {

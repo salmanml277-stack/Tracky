@@ -16,6 +16,7 @@ Exact spacing, some colors and category emoji treatment are visual interpretatio
 ## Working Tracky features
 
 - Add, edit, archive, restore and soft-delete transactions; Undo is available after deletion.
+- Record income on a single page with amount and date only; income is tracked separately from expense categories and spending totals.
 - Optional transaction notes appear in History and editing.
 - Monthly budget with configurable cycle day, remaining amount, progress, and optional category budgets.
 - On-device spending totals by category, current-cycle budget left, and a month-end projection based on the current daily pace.
@@ -32,9 +33,9 @@ The screenshot's Quick Launch rows are present, without the unwanted startup-scr
 
 ## Development and native storage
 
-Native iOS and Android builds use SQLCipher with a random database key stored in SecureStore. On first launch, Tracky copies an existing plaintext `tracky.db` into a separate encrypted database, verifies integrity and row counts, initializes the schema, and only then removes the old database and its SQLite sidecars. If the key is unavailable, Tracky fails closed rather than replacing the encrypted database.
+Tracky uses Expo SQLite with the local database file `tracky.db`. SQLCipher is not enabled, so the database does not have application-level encryption. This keeps local development compatible with Expo Go. Protect access to the device and use care when exporting or sharing data.
 
-SQLCipher is unavailable in Expo Go and requires a custom native development or release build. An iOS native build requires macOS/Xcode or a configured EAS Build; the iOS JavaScript bundle export alone does not compile or test SQLCipher. Web continues to use its existing SQLite path without SQLCipher. Its SQLite WASM worker requires a secure context plus `Cross-Origin-Embedder-Policy: credentialless` and `Cross-Origin-Opener-Policy: same-origin`; Metro sets these headers in development, and production hosting must set them separately.
+Web uses the same database name and its SQLite WASM worker requires a secure context plus `Cross-Origin-Embedder-Policy: credentialless` and `Cross-Origin-Opener-Policy: same-origin`; Metro sets these headers in development, and production hosting must set them separately.
 
 Manual JSON backups contain transaction data and notes but are not encrypted; Tracky warns before exporting them. Receipt photos are not included in manual JSON backups.
 
@@ -51,7 +52,7 @@ npm.cmd run typecheck
 npm.cmd test
 ```
 
-Install a custom development build with SQLCipher enabled before starting Metro for device testing. EAS cloud builds can produce iOS binaries from Windows when EAS is configured; local iOS compilation still requires macOS/Xcode. Face ID and SQLCipher migration require on-device/native-build validation. A local-file share works on iOS and Android; local-file sharing is not supported on web by Expo's Sharing API.
+Expo Go can be used for development and device testing. Face ID and notification behavior still require device validation. A local-file share works on iOS and Android; local-file sharing is not supported on web by Expo's Sharing API.
 
 
 ## Project files
@@ -60,7 +61,6 @@ Install a custom development build with SQLCipher enabled before starting Metro 
 - `App.tsx` — History, Tap and Spending screens, category charts, plus Settings and export/security flows.
 - `src/reports.ts` — on-device CSV summary and self-contained PDF report generation.
 - `src/database.ts` — SQLite schema, migrations, default categories, preferences and backup validation.
-- `src/secureDatabase.ts` — native SQLCipher key setup and data-preserving migration from the plaintext database.
 - `src/domain.ts` — amount conversion, period filters and budget-cycle calculations.
 - `src/theme.ts` — light/dark semantic palettes, spacing, typography, radius and motion tokens, plus existing category presentation.
 - `tests/domain.test.ts` — domain tests; run with `npm.cmd test` after dependencies are installed.
@@ -70,7 +70,7 @@ Install a custom development build with SQLCipher enabled before starting Metro 
 
 Stage 1 foundation: Expo and TypeScript versions are aligned with the installed SDK; strict TypeScript remains enabled; semantic light/dark design tokens are available. Existing screens remain dark-themed until a later UI stage applies the tokens consistently.
 
-Implemented: local budgets, category management, notes, delete undo/archive, CSV, local backup/restore, settings guidance, opt-in biometric lock flow, and SQLCipher configuration plus a guarded plaintext-database migration for native builds.
+Implemented: local budgets, category management, notes, delete undo/archive, CSV, local backup/restore, settings guidance, and opt-in biometric lock flow.
 
 Not implemented: native widgets, Apple Watch app, native Siri/App Intents, automatic Back Tap binding, separate per-transaction currencies, group cloud sync, or cloud backups. Watch and widget work require native targets. Action Button/Back Tap/Siri integration needs iOS Shortcuts or native App Intents work. No native feature is represented as working merely because a Settings row exists.
 

@@ -10,16 +10,14 @@ import * as LocalAuthentication from 'expo-local-authentication';
 import * as Notifications from 'expo-notifications';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
-import Constants, { AppOwnership } from 'expo-constants';
 import { BlurView } from 'expo-blur';
 import Svg, { Circle, Path, Text as SvgText } from 'react-native-svg';
 import { SQLiteProvider, useSQLiteContext } from 'expo-sqlite';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { categories, colors } from './src/theme';
-import { addSavingsContribution, archiveCategory, clearAllUserData, createLocalBackup, deleteCsvImportProfile, deleteQuickFavorite, deleteRecurringTransaction, deleteSavingsGoal, getAppPreferences, getBudgetSettings, getCategories, getCsvImportProfiles, getExpenses, getQuickFavorites, getRecurringTransactions, getSavingsContributions, getSavingsGoals, importCsvExpenses, recordRecurringOccurrence, restoreLocalBackup, saveAppPreferences, saveBudgetSettings, saveCategory, saveCategoryOrder, saveCsvImportProfile, saveExpense, saveQuickFavorite, saveRecurringTransaction, saveSavingsGoal, saveSplitExpenses, setExpenseArchived, setExpenseDeleted, updateExpense, validateLocalBackup, type AppPreferences, type BudgetSettings, type CategoryRow, type CsvImportProfileRow, type ExpenseRow, type QuickFavoriteRow, type RecurringTransactionRow, type SavingsContributionRow, type SavingsGoalRow } from './src/database';
+import { addSavingsContribution, archiveCategory, clearAllUserData, createLocalBackup, deleteCsvImportProfile, deleteRecurringTransaction, deleteSavingsGoal, getAppPreferences, getBudgetSettings, getCategories, getCsvImportProfiles, getExpenses, getRecurringTransactions, getSavingsContributions, getSavingsGoals, importCsvExpenses, initializeDatabase, recordRecurringOccurrence, restoreLocalBackup, saveAppPreferences, saveBudgetSettings, saveCategory, saveCategoryOrder, saveCsvImportProfile, saveExpense, saveRecurringTransaction, saveSavingsGoal, saveSplitExpenses, setExpenseArchived, setExpenseDeleted, updateExpense, validateLocalBackup, type AppPreferences, type BudgetSettings, type CategoryRow, type CsvImportProfileRow, type ExpenseRow, type RecurringTransactionRow, type SavingsContributionRow, type SavingsGoalRow } from './src/database';
 import { amountToMinor, budgetCycleFor, compareSpendingPeriods, crossedBudgetThresholds, filteredTotal, getSpendingInsight, inferCsvColumnMapping, mapCsvRows, matchesExpenseSearch, matchesPeriod, parseCsvText, parseQuickEntryLink, recurringMonthlyEquivalent, savingsGoalProgress, type CsvColumnMapping, type CsvDateFormat, type PaymentMethod, type RecurrenceFrequency, type TransactionKind } from './src/domain';
 import { chartPalette, createSpendingReport, escapeCsvCell, isValidReportDateRange, spendingReportCsv, spendingReportHtml, type ReportExportOptions, type SpendingReport } from './src/reports';
-import { ENCRYPTED_DATABASE_NAME, initializeAppDatabase, LEGACY_DATABASE_NAME } from './src/secureDatabase';
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -109,66 +107,12 @@ const dateLabel = (iso: string) => {
   if (sameDay(date, new Date(Date.now() - 86400000))) return 'YESTERDAY';
   return date.toLocaleDateString('en', { weekday: 'long', month: 'short', day: 'numeric' }).toUpperCase();
 };
-
 export default function App() {
-  if (Platform.OS !== 'web' && Constants.appOwnership === AppOwnership.Expo) {
-    return <SafeAreaView style={unsupportedBuildStyles.container}>
-      <View style={unsupportedBuildStyles.card}>
-        <Text style={unsupportedBuildStyles.eyebrow}>NATIVE DATABASE REQUIRED</Text>
-        <Text style={unsupportedBuildStyles.title}>Use a Tracky development build</Text>
-        <Text style={unsupportedBuildStyles.message}>
-          Expo Go does not include SQLCipher. Tracky keeps its local database encrypted and will not open it using unencrypted storage.
-        </Text>
-        <Text style={unsupportedBuildStyles.instructions}>
-          Create and install a custom iOS or Android development build with SQLCipher enabled, then start Metro in development-client mode.
-        </Text>
-      </View>
-    </SafeAreaView>;
-  }
-
-  return <SQLiteProvider databaseName={Platform.OS === 'web' ? LEGACY_DATABASE_NAME : ENCRYPTED_DATABASE_NAME} onInit={initializeAppDatabase}>
+  return <SQLiteProvider databaseName="tracky.db" onInit={initializeDatabase}>
     <StatusBar barStyle="light-content" />
     <Tracky />
   </SQLiteProvider>;
 }
-
-const unsupportedBuildStyles = StyleSheet.create({
-  container: {
-    flex: 1,
-    justifyContent: 'center',
-    padding: 24,
-    backgroundColor: colors.background,
-  },
-  card: {
-    padding: 24,
-    borderRadius: 24,
-    backgroundColor: colors.surface,
-  },
-  eyebrow: {
-    marginBottom: 12,
-    color: colors.teal,
-    fontSize: 12,
-    fontWeight: '700',
-    letterSpacing: 1.2,
-  },
-  title: {
-    marginBottom: 12,
-    color: colors.text,
-    fontSize: 24,
-    fontWeight: '700',
-  },
-  message: {
-    marginBottom: 16,
-    color: colors.text,
-    fontSize: 16,
-    lineHeight: 24,
-  },
-  instructions: {
-    color: colors.muted,
-    fontSize: 14,
-    lineHeight: 21,
-  },
-});
 
 function Tracky() {
   const db = useSQLiteContext();
@@ -206,7 +150,6 @@ function Tracky() {
   const [csvProfiles, setCsvProfiles] = useState<CsvImportProfileRow[]>([]);
   const [allCsvProfiles, setAllCsvProfiles] = useState<CsvImportProfileRow[]>([]);
   const [onboardingBudgetDraft, setOnboardingBudgetDraft] = useState('');
-  const [quickFavorites, setQuickFavorites] = useState<QuickFavoriteRow[]>([]);
   const todayISO = localISODate(new Date());
   const [csvFrom, setCsvFrom] = useState(`${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}-01`);
   const [csvTo, setCsvTo] = useState(todayISO);
@@ -225,13 +168,17 @@ function Tracky() {
   const [goalTitleDraft, setGoalTitleDraft] = useState('');
   const [goalTargetDraft, setGoalTargetDraft] = useState('');
   const [goalSavedDraft, setGoalSavedDraft] = useState('0');
+  const [goalSaving, setGoalSaving] = useState(false);
+  const goalSaveInFlight = useRef(false);
   const [contributionGoal, setContributionGoal] = useState<SavingsGoalRow | null>(null);
   const [contributionEditorVisible, setContributionEditorVisible] = useState(false);
   const [contributionHistoryVisible, setContributionHistoryVisible] = useState(false);
   const [contributionRows, setContributionRows] = useState<SavingsContributionRow[]>([]);
   const [contributionAmountDraft, setContributionAmountDraft] = useState('');
-  const [contributionDateDraft, setContributionDateDraft] = useState(localISODate(new Date()));
+  const [contributionDateDraft, setContributionDateDraft] = useState(new Date());
   const [contributionNoteDraft, setContributionNoteDraft] = useState('');
+  const [contributionSaving, setContributionSaving] = useState(false);
+  const contributionSaveInFlight = useRef(false);
   const [recurringEditorVisible, setRecurringEditorVisible] = useState(false);
   const [editingRecurringId, setEditingRecurringId] = useState<string | null>(null);
   const [recurringAmountDraft, setRecurringAmountDraft] = useState('');
@@ -249,18 +196,16 @@ function Tracky() {
   const [editKind, setEditKind] = useState<TransactionKind>('expense');
   const [editPaymentMethod, setEditPaymentMethod] = useState<PaymentMethod>('other');
   const [editReceiptUri, setEditReceiptUri] = useState<string | null>(null);
-  const [datePickerTarget, setDatePickerTarget] = useState<'new' | 'edit' | 'recurring'>('new');
+  const [datePickerTarget, setDatePickerTarget] = useState<'new' | 'edit' | 'recurring' | 'contribution'>('new');
   const [undoDeleteId, setUndoDeleteId] = useState<string | null>(null);
   const [undoDeleteFilter, setUndoDeleteFilter] = useState<Filter>('All');
 
   const refresh = useCallback(async (view: Filter = filter) => setItems(await getExpenses(db, view === 'Archived' ? 'archived' : 'active')), [db, filter]);
   const refreshRecurring = useCallback(async () => setRecurringTransactions(await getRecurringTransactions(db)), [db]);
-  const refreshQuickFavorites = useCallback(async () => setQuickFavorites(await getQuickFavorites(db)), [db]);
   const refreshSavingsGoals = useCallback(async () => setSavingsGoals(await getSavingsGoals(db)), [db]);
   const refreshCsvProfiles = useCallback(async () => setAllCsvProfiles(await getCsvImportProfiles(db)), [db]);
   useEffect(() => { void refresh(filter).catch(error => showActionError('History unavailable', error, 'Tracky could not load your transactions.')); }, [refresh, filter]);
   useEffect(() => { void refreshRecurring().catch(error => showActionError('Schedules unavailable', error, 'Tracky could not load recurring transactions.')); }, [refreshRecurring]);
-  useEffect(() => { void refreshQuickFavorites().catch(error => showActionError('Favorites unavailable', error, 'Tracky could not load quick favorites.')); }, [refreshQuickFavorites]);
   useEffect(() => { void refreshSavingsGoals().catch(error => showActionError('Savings unavailable', error, 'Tracky could not load savings goals.')); }, [refreshSavingsGoals]);
   useEffect(() => { void refreshCsvProfiles().catch(error => showActionError('Import profiles unavailable', error, 'Tracky could not load CSV import profiles.')); }, [refreshCsvProfiles]);
   useEffect(() => {
@@ -407,20 +352,19 @@ function Tracky() {
 
   const save = async () => {
     if (amountMinor <= 0) return;
-    if (paymentMethod === 'other') {
+    if (transactionKind !== 'income' && paymentMethod === 'other') {
       Alert.alert('Choose a payment method', 'Select Card, Cash, or Online before saving this transaction.');
       return;
     }
     const countsTowardCurrentCycle = date >= budgetCycle.start && date < budgetCycle.end;
+    const budgetDelta = transactionKind === 'expense' ? amountMinor : transactionKind === 'credit' ? -amountMinor : 0;
+    const shouldCheckBudgetThreshold = countsTowardCurrentCycle && budgetDelta !== 0;
     try {
-      const previousCycleSpend = countsTowardCurrentCycle && preferences.remindersEnabled
+      const previousCycleSpend = shouldCheckBudgetThreshold && preferences.remindersEnabled
         ? totalForBudgetCycle(await getExpenses(db, 'active'), budgetCycle)
         : budgetSpent;
-      await saveExpense(db, { amountMinor, categoryId, note, occurredAt: date, kind: transactionKind, paymentMethod, receiptUri });
-      if (countsTowardCurrentCycle) {
-        const budgetDelta = transactionKind === 'expense' ? amountMinor : transactionKind === 'credit' ? -amountMinor : 0;
-        if (budgetDelta !== 0) await notifyBudgetThresholds(previousCycleSpend, previousCycleSpend + budgetDelta);
-      }
+      await saveExpense(db, { amountMinor, categoryId: transactionKind === 'income' ? 'other' : categoryId, note: transactionKind === 'income' ? '' : note, occurredAt: date, kind: transactionKind, paymentMethod, receiptUri });
+      if (shouldCheckBudgetThreshold) await notifyBudgetThresholds(previousCycleSpend, previousCycleSpend + budgetDelta);
     } catch (error) {
       showActionError('Transaction not saved', error, 'Tracky could not save this transaction. Your entry is still available to retry.');
       return;
@@ -533,55 +477,6 @@ function Tracky() {
     }
   };
 
-  const applyQuickFavorite = (favorite: QuickFavoriteRow) => {
-    setAmount(String(favorite.amount_minor / 100));
-    setCategoryId(favorite.category_id);
-    setNote(favorite.note ?? '');
-    setTransactionKind(favorite.kind);
-    setDate(new Date());
-  };
-
-  const saveCurrentAsFavorite = async () => {
-    if (transactionKind === 'income') {
-      Alert.alert('Income favorite unavailable', 'Quick favorites currently support expenses and credits. Income can still be saved normally.');
-      return;
-    }
-    if (amountMinor <= 0) {
-      Alert.alert('Enter an amount first', 'Set an amount before saving a quick favorite.');
-      return;
-    }
-    try {
-      await saveQuickFavorite(db, { amountMinor, categoryId, note, kind: transactionKind });
-      await refreshQuickFavorites();
-      Alert.alert('Quick favorite saved', 'Tap it next time to prefill the amount, category, and note. Tracky will not save a transaction until you tap Save.');
-    } catch (error) {
-      Alert.alert('Could not save favorite', error instanceof Error ? error.message : 'Tracky could not save this quick favorite.');
-    }
-  };
-
-  const removeQuickFavorite = (favorite: QuickFavoriteRow) => Alert.alert(
-    'Remove quick favorite?',
-    `${favorite.category_name} · ${money(favorite.amount_minor, preferences.currencyCode)} will be removed. Existing transactions will not change.`,
-    [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Remove', style: 'destructive', onPress: () => {
-        void (async () => {
-          try {
-            await deleteQuickFavorite(db, favorite.id);
-          } catch (error) {
-            showActionError('Favorite not removed', error, 'Tracky could not remove this quick favorite.');
-            return;
-          }
-          try {
-            await refreshQuickFavorites();
-          } catch (error) {
-            showActionError('Favorite removed', error, 'The favorite was removed, but Tracky could not refresh the list.');
-          }
-        })();
-      } },
-    ],
-  );
-
   const openEdit = (item: ExpenseRow) => {
     setEditingExpense(item);
     setEditAmount(String(item.amount_minor / 100));
@@ -602,8 +497,8 @@ function Tracky() {
     }
     try {
       await updateExpense(db, editingExpense.id, {
-        amountMinor, categoryId: editCategory, note: editNote,
-        occurredAt: editDate, kind: editKind, paymentMethod: editPaymentMethod, receiptUri: editReceiptUri,
+        amountMinor, categoryId: editKind === 'income' ? 'other' : editCategory, note: editKind === 'income' ? '' : editNote,
+        occurredAt: editDate, kind: editKind, paymentMethod: editKind === 'income' ? 'other' : editPaymentMethod, receiptUri: editReceiptUri,
       });
     } catch (error) {
       showActionError('Transaction not updated', error, 'Tracky could not update this transaction.');
@@ -807,8 +702,8 @@ function Tracky() {
       const rows = [headers, ...selected.map(item => [
         localISODate(new Date(item.occurred_at)),
         new Date(item.occurred_at).toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit' }),
-        item.category_name, ...(csvIncludeNotes ? [item.note ?? ''] : []), (item.amount_minor / 100).toFixed(2), preferences.currencyCode, item.kind,
-        paymentMethodLabel(item.payment_method),
+        item.kind === 'income' ? 'Income' : item.category_name, ...(csvIncludeNotes ? [item.note ?? ''] : []), (item.amount_minor / 100).toFixed(2), preferences.currencyCode, item.kind,
+        item.kind === 'income' ? '' : paymentMethodLabel(item.payment_method),
       ])];
       const csv = `\uFEFF${rows.map(row => row.map(escapeCsvCell).join(',')).join('\r\n')}`;
       const cacheDirectory = FileSystem.cacheDirectory;
@@ -992,15 +887,14 @@ function Tracky() {
           let restoredBudget: BudgetSettings;
           let restoredPreferences: AppPreferences;
           let restoredRecurring: RecurringTransactionRow[];
-          let restoredFavorites: QuickFavoriteRow[];
           let restoredGoals: SavingsGoalRow[];
           try {
-            [restoredCategories, restoredItems, restoredBudget, restoredPreferences, restoredRecurring, restoredFavorites, restoredGoals] = await Promise.all([getCategories(db), getExpenses(db), getBudgetSettings(db), getAppPreferences(db), getRecurringTransactions(db), getQuickFavorites(db), getSavingsGoals(db)]);
+            [restoredCategories, restoredItems, restoredBudget, restoredPreferences, restoredRecurring, restoredGoals] = await Promise.all([getCategories(db), getExpenses(db), getBudgetSettings(db), getAppPreferences(db), getRecurringTransactions(db), getSavingsGoals(db)]);
           } catch (error) {
             showActionError('Backup restored', error, 'Your backup was restored, but Tracky could not refresh the screen. Reopen the app to load the restored data.');
             return;
           }
-          setCategoryList(restoredCategories); setItems(restoredItems); setBudget(restoredBudget); setPreferences(restoredPreferences); setRecurringTransactions(restoredRecurring); setQuickFavorites(restoredFavorites); setSavingsGoals(restoredGoals); setTab('Tap'); setFilter('This Month'); setPreferencesReady(true);
+          setCategoryList(restoredCategories); setItems(restoredItems); setBudget(restoredBudget); setPreferences(restoredPreferences); setRecurringTransactions(restoredRecurring); setSavingsGoals(restoredGoals); setTab('Tap'); setFilter('This Month'); setPreferencesReady(true);
           setCategoryId(restoredCategories[0]?.id ?? 'food');
           Alert.alert('Backup restored', 'Your local Tracky data was restored successfully.');
         })(); } },
@@ -1028,7 +922,7 @@ function Tracky() {
         showActionError('Tracky data cleared', error, 'Your data was cleared, but Tracky could not refresh the screen. Reopen the app to load the default settings.');
         return;
       }
-      setCategoryList(nextCategories); setPreferences(nextPreferences); setBudget(nextBudget); setItems([]); setRecurringTransactions([]); setQuickFavorites([]); setSavingsGoals([]); setFilter('This Month'); setTab('Tap'); setCategoryId('food'); setAmount('0'); setNote(''); setTransactionKind('expense'); setPaymentMethod('other'); setReceiptUri(null); setSettingsOpen(false);
+      setCategoryList(nextCategories); setPreferences(nextPreferences); setBudget(nextBudget); setItems([]); setRecurringTransactions([]); setSavingsGoals([]); setFilter('This Month'); setTab('Tap'); setCategoryId('food'); setAmount('0'); setNote(''); setTransactionKind('expense'); setPaymentMethod('other'); setReceiptUri(null); setSettingsOpen(false);
       Alert.alert('Tracky data cleared', 'Your default categories and local settings are ready.');
     })(); } },
   ]);
@@ -1104,6 +998,7 @@ function Tracky() {
   };
 
   const commitSavingsGoal = async () => {
+    if (goalSaveInFlight.current) return;
     const amountPattern = /^\d+(?:\.\d{1,2})?$/;
     if (!amountPattern.test(goalTargetDraft.trim()) || (goalSavedDraft.trim() !== '' && !amountPattern.test(goalSavedDraft.trim()))) {
       Alert.alert('Check the amounts', 'Use positive numbers with up to two decimal places.');
@@ -1119,18 +1014,22 @@ function Tracky() {
       Alert.alert('Check the amounts', 'Enter a target greater than zero and a saved amount of zero or more.');
       return;
     }
+    goalSaveInFlight.current = true;
+    setGoalSaving(true);
     try {
-      await saveSavingsGoal(db, { id: editingGoalId ?? undefined, title: goalTitleDraft, targetMinor, savedMinor, deadlineOn: null });
-    } catch (error) {
-      Alert.alert('Goal not saved', error instanceof Error ? error.message : 'Tracky could not save this savings goal.');
-      return;
-    }
-    setGoalEditorVisible(false);
-    try {
+      try {
+        await saveSavingsGoal(db, { id: editingGoalId ?? undefined, title: goalTitleDraft, targetMinor, savedMinor, deadlineOn: null });
+      } catch (error) {
+        Alert.alert('Goal not saved', error instanceof Error ? error.message : 'Tracky could not save this savings goal.');
+        return;
+      }
+      setGoalEditorVisible(false);
       await refreshSavingsGoals();
     } catch (error) {
       showActionError('Goal saved', error, 'The goal was saved, but Tracky could not refresh the savings list.');
-      return;
+    } finally {
+      goalSaveInFlight.current = false;
+      setGoalSaving(false);
     }
   };
 
@@ -1158,38 +1057,45 @@ function Tracky() {
   );
 
   const openContributionEditor = (goal: SavingsGoalRow) => {
+    const today = new Date();
     setContributionGoal(goal);
     setContributionAmountDraft('');
-    setContributionDateDraft(localISODate(new Date()));
+    setContributionDateDraft(today);
+    setMonthCursor(today);
     setContributionNoteDraft('');
     setContributionEditorVisible(true);
   };
 
   const commitContribution = async () => {
     if (!contributionGoal) return;
+    if (contributionSaveInFlight.current) return;
     const amountPattern = /^\d+(?:\.\d{1,2})?$/;
     if (!amountPattern.test(contributionAmountDraft.trim())) {
       Alert.alert('Check the contribution amount', 'Enter a positive amount with up to two decimal places.');
       return;
     }
     const amountMinor = amountToMinor(contributionAmountDraft);
-    if (!Number.isSafeInteger(amountMinor) || amountMinor <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(contributionDateDraft)) {
-      Alert.alert('Check the contribution details', 'Enter a valid amount and date in YYYY-MM-DD format.');
+    if (!Number.isSafeInteger(amountMinor) || amountMinor <= 0) {
+      Alert.alert('Check the contribution amount', 'Enter a positive amount with up to two decimal places.');
       return;
     }
+    contributionSaveInFlight.current = true;
+    setContributionSaving(true);
     try {
-      await addSavingsContribution(db, { goalId: contributionGoal.id, amountMinor, contributedOn: contributionDateDraft, note: contributionNoteDraft });
-    } catch (error) {
-      Alert.alert('Contribution not saved', error instanceof Error ? error.message : 'Tracky could not record this contribution.');
-      return;
-    }
-    setContributionEditorVisible(false);
-    try {
+      try {
+        await addSavingsContribution(db, { goalId: contributionGoal.id, amountMinor, contributedOn: localISODate(contributionDateDraft), note: contributionNoteDraft });
+      } catch (error) {
+        Alert.alert('Contribution not saved', error instanceof Error ? error.message : 'Tracky could not record this contribution.');
+        return;
+      }
+      setContributionEditorVisible(false);
       await refreshSavingsGoals();
       setContributionRows(await getSavingsContributions(db, contributionGoal.id));
     } catch (error) {
       showActionError('Contribution recorded', error, 'The contribution was recorded, but Tracky could not refresh its history.');
-      return;
+    } finally {
+      contributionSaveInFlight.current = false;
+      setContributionSaving(false);
     }
   };
 
@@ -1319,7 +1225,7 @@ function Tracky() {
     <View style={s.content}>
       {settingsOpen ? <SettingsScreen
         preferences={preferences} budget={budget} categories={categoryList} items={items}
-        recurringTransactions={recurringTransactions} savingsGoals={savingsGoals} csvProfiles={allCsvProfiles} quickFavorites={quickFavorites} recordingRecurringId={recordingRecurringId}
+        recurringTransactions={recurringTransactions} savingsGoals={savingsGoals} csvProfiles={allCsvProfiles} recordingRecurringId={recordingRecurringId}
         cycle={budgetCycle} currencyCode={preferences.currencyCode}
         onClose={() => setSettingsOpen(false)} onChooseCurrency={() => setSelectionSheet('currency')}
         onChooseLanguage={() => setSelectionSheet('language')} onEditBudget={openBudgetEditor}
@@ -1329,16 +1235,16 @@ function Tracky() {
         onAddContribution={openContributionEditor} onViewContributions={goal => void openContributionHistory(goal)}
         onAddRecurring={() => openRecurringEditor()} onEditRecurring={openRecurringEditor}
         onRemoveRecurring={removeRecurring} onRecordRecurring={item => void recordRecurring(item)}
-        onRemoveFavorite={removeQuickFavorite} onToggleReminders={() => void toggleReminders()}
+        onToggleReminders={() => void toggleReminders()}
         onOpenGuide={setGuide} onExportCsv={() => setCsvEditor(true)}
         onImportCsv={() => void openCsvImport()}
         onRemoveCsvProfile={removeCsvProfile}
         onExportBackup={() => void exportBackup()} onRestoreBackup={() => void importBackup()}
         onClearData={clearData} onToggleAppLock={() => void toggleAppLock()} lockBusy={lockBusy}
       /> : <>
-        {tab === 'Tap' && <TapScreen {...{ amount, categoryId, setCategoryId, categories: categoryList, date, setDate, note, setNote, noteEditing, setNoteEditing, keyboardVisible, kind: transactionKind, setKind: setTransactionKind, paymentMethod, setPaymentMethod, receiptUri, onPickReceipt: () => void pickReceipt(false), onSplit: openSplitEditor, appendDigit, backspace, amountMinor, save, currencyCode: preferences.currencyCode, onPickDate: () => { setDatePickerTarget('new'); setMonthCursor(date); setDatePicker(true); } }} favorites={quickFavorites} onSelectFavorite={applyQuickFavorite} onSaveFavorite={() => void saveCurrentAsFavorite()} onAddCategory={() => openCategoryEditor()} />}
+        {tab === 'Tap' && <TapScreen {...{ amount, categoryId, setCategoryId, categories: categoryList, date, setDate, note, setNote, noteEditing, setNoteEditing, keyboardVisible, kind: transactionKind, setKind: setTransactionKind, paymentMethod, setPaymentMethod, receiptUri, onPickReceipt: () => void pickReceipt(false), onSplit: openSplitEditor, appendDigit, backspace, amountMinor, save, currencyCode: preferences.currencyCode, onPickDate: () => { setDatePickerTarget('new'); setMonthCursor(date); setDatePicker(true); } }} onAddCategory={() => openCategoryEditor()} />}
         {tab === 'History' && <HistoryScreen {...{ filter, setFilter, searchQuery, setSearchQuery, groups, total, currencyCode: preferences.currencyCode, onOpenSettings: () => setSettingsOpen(true), onEdit: openEdit, onDelete: deleteExpense, onRestore: restoreExpense }} />}
-        {tab === 'Analytics' && <AnalyticsScreen items={items} categories={categoryList} recurringTransactions={recurringTransactions} budget={budget} budgetSpent={budgetSpent} currencyCode={preferences.currencyCode} onOpenSettings={() => setSettingsOpen(true)} onExportCsv={(report, options) => void exportSpendingCsv(report, options)} onExportPdf={(report, options) => void exportSpendingPdf(report, options)} />}
+        {tab === 'Analytics' && <AnalyticsScreen items={items} categories={categoryList} recurringTransactions={recurringTransactions} budget={budget} budgetSpent={budgetSpent} currencyCode={preferences.currencyCode} onOpenSettings={() => setSettingsOpen(true)} onEditBudget={openBudgetEditor} onExportCsv={(report, options) => void exportSpendingCsv(report, options)} onExportPdf={(report, options) => void exportSpendingPdf(report, options)} />}
       </>}
     </View>
     {!keyboardVisible && !settingsOpen && <View style={s.tabBar}>
@@ -1348,10 +1254,10 @@ function Tracky() {
         <Text style={[s.tabText, tab === item && s.selectedTab]}>{item === 'Tap' ? 'Add' : item === 'Analytics' ? 'Insights' : item}</Text>
       </Pressable>)}
     </View>}
-    <DatePickerModal visible={datePicker} selected={datePickerTarget === 'new' ? date : datePickerTarget === 'edit' ? editDate : recurringDateDraft} cursor={monthCursor} setCursor={setMonthCursor} onClose={() => setDatePicker(false)} onSelect={d => { if (datePickerTarget === 'new') setDate(d); else if (datePickerTarget === 'edit') setEditDate(d); else { setRecurringDateDraft(d); setRecurringAnchorDayDraft(d.getDate()); } setDatePicker(false); }} />
+    <DatePickerModal visible={datePicker} selected={datePickerTarget === 'new' ? date : datePickerTarget === 'edit' ? editDate : datePickerTarget === 'recurring' ? recurringDateDraft : contributionDateDraft} cursor={monthCursor} setCursor={setMonthCursor} onClose={() => setDatePicker(false)} onSelect={d => { if (datePickerTarget === 'new') setDate(d); else if (datePickerTarget === 'edit') setEditDate(d); else if (datePickerTarget === 'recurring') { setRecurringDateDraft(d); setRecurringAnchorDayDraft(d.getDate()); } else setContributionDateDraft(d); setDatePicker(false); }} />
     <BudgetEditor visible={budgetEditor} amount={budgetDraft} setAmount={setBudgetDraft} cycleDay={cycleDraft} setCycleDay={setCycleDraft} currencyCode={preferences.currencyCode} onClose={() => setBudgetEditor(false)} onSave={() => void commitBudget()} />
-    <SavingsGoalEditor visible={goalEditorVisible} editing={editingGoalId !== null} title={goalTitleDraft} setTitle={setGoalTitleDraft} target={goalTargetDraft} setTarget={setGoalTargetDraft} saved={goalSavedDraft} setSaved={setGoalSavedDraft} currencyCode={preferences.currencyCode} onClose={() => setGoalEditorVisible(false)} onSave={() => void commitSavingsGoal()} />
-    <SavingsContributionEditor visible={contributionEditorVisible} goal={contributionGoal} amount={contributionAmountDraft} setAmount={setContributionAmountDraft} date={contributionDateDraft} setDate={setContributionDateDraft} note={contributionNoteDraft} setNote={setContributionNoteDraft} currencyCode={preferences.currencyCode} onClose={() => setContributionEditorVisible(false)} onSave={() => void commitContribution()} />
+    <SavingsGoalEditor visible={goalEditorVisible} editing={editingGoalId !== null} title={goalTitleDraft} setTitle={setGoalTitleDraft} target={goalTargetDraft} setTarget={setGoalTargetDraft} saved={goalSavedDraft} setSaved={setGoalSavedDraft} currencyCode={preferences.currencyCode} busy={goalSaving} onClose={() => setGoalEditorVisible(false)} onSave={() => void commitSavingsGoal()} />
+    <SavingsContributionEditor visible={contributionEditorVisible} goal={contributionGoal} amount={contributionAmountDraft} setAmount={setContributionAmountDraft} date={contributionDateDraft} onPickDate={() => { setDatePickerTarget('contribution'); setMonthCursor(contributionDateDraft); setDatePicker(true); }} note={contributionNoteDraft} setNote={setContributionNoteDraft} currencyCode={preferences.currencyCode} busy={contributionSaving} onClose={() => setContributionEditorVisible(false)} onSave={() => void commitContribution()} />
     <SavingsContributionHistory visible={contributionHistoryVisible} goal={contributionGoal} rows={contributionRows} currencyCode={preferences.currencyCode} onClose={() => setContributionHistoryVisible(false)} />
     <RecurringEditor visible={recurringEditorVisible} editing={editingRecurringId !== null} amount={recurringAmountDraft} setAmount={setRecurringAmountDraft} categoryId={recurringCategoryDraft} setCategoryId={setRecurringCategoryDraft} categories={categoryList} note={recurringNoteDraft} setNote={setRecurringNoteDraft} frequency={recurringFrequencyDraft} setFrequency={setRecurringFrequencyDraft} nextDueDate={recurringDateDraft} onPickDate={() => { setDatePickerTarget('recurring'); setMonthCursor(recurringDateDraft); setDatePicker(true); }} currencyCode={preferences.currencyCode} onClose={() => setRecurringEditorVisible(false)} onSave={() => void commitRecurring()} />
     <CategoryEditor visible={categoryEditor !== undefined} item={categoryEditor ?? null} name={categoryNameDraft} setName={setCategoryNameDraft} emoji={categoryEmojiDraft} setEmoji={setCategoryEmojiDraft} budget={categoryBudgetDraft} setBudget={setCategoryBudgetDraft} currencyCode={preferences.currencyCode} onClose={() => setCategoryEditor(undefined)} onSave={() => void commitCategory()} />
@@ -1374,7 +1280,7 @@ function Tracky() {
 
 type TapProps = {
   amount: string; categoryId: string; setCategoryId: (v: string) => void; categories: CategoryRow[];
-  favorites: QuickFavoriteRow[]; onSelectFavorite: (favorite: QuickFavoriteRow) => void; onSaveFavorite: () => void; onAddCategory: () => void;
+  onAddCategory: () => void;
   date: Date; setDate: (v: Date) => void; note: string; setNote: (v: string) => void;
   noteEditing: boolean; setNoteEditing: (v: boolean) => void; keyboardVisible: boolean; currencyCode: string;
   kind: TransactionKind; setKind: (v: TransactionKind) => void; paymentMethod: PaymentMethod; setPaymentMethod: (v: PaymentMethod) => void;
@@ -1388,14 +1294,15 @@ function TapScreen(p: TapProps) {
   const [availableHeight, setAvailableHeight] = React.useState(0);
   const [moreOptionsOpen, setMoreOptionsOpen] = React.useState(false);
   const [step, setStep] = React.useState<0 | 1 | 2>(0);
+  const incomeSinglePage = p.kind === 'income';
   const compact = availableHeight < 700;
   const keypadGap = compact ? 6 : 8;
-  const fixedContent = 424;
+  const fixedContent = 360;
   const buttonHeight = compact ? 48 : 56;
   const outerPadding = compact ? 8 : 20;
   const keyHeight = availableHeight > 0
-    ? Math.max(56, Math.min(80, Math.floor((availableHeight - fixedContent - buttonHeight - keypadGap * 3 - outerPadding) / 4)))
-    : 60;
+    ? Math.max(compact ? 62 : 72, Math.min(compact ? 84 : 96, Math.floor((availableHeight - fixedContent - buttonHeight - keypadGap * 3 - outerPadding) / 4)))
+    : 76;
   const today = new Date();
   const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
   const isToday = sameDay(p.date, today);
@@ -1420,13 +1327,31 @@ function TapScreen(p: TapProps) {
     p.setNoteEditing(false);
     setStep(current => current === 2 ? 1 : 0);
   };
+  const categorySelection = <>
+    <Text style={s.wizardPrompt}>Choose a category</Text>
+    <Text style={s.wizardHelp}>{money(p.amountMinor, p.currencyCode)} · {transactionLabel}</Text>
+    <View style={s.categoryGrid}>
+      {p.categories.map(cat => <Pressable key={cat.id} accessibilityRole="button" accessibilityState={{ selected: p.categoryId === cat.id }} onPress={() => p.setCategoryId(cat.id)} style={[s.categoryGridOption, p.categoryId === cat.id && s.categoryGridOptionSelected]}>
+        <Text style={s.categoryGridEmoji}>{cat.emoji}</Text>
+        <Text numberOfLines={1} style={[s.categoryGridLabel, p.categoryId === cat.id && s.categoryGridLabelSelected]}>{cat.name}</Text>
+        {p.categoryId === cat.id && <Text style={s.categoryGridCheck}>✓</Text>}
+      </Pressable>)}
+    </View>
+    <Pressable accessibilityRole="button" onPress={p.onAddCategory} style={s.categoryGridAddButton}>
+      <Text style={s.categoryGridAddIcon}>＋</Text>
+      <Text style={s.categoryGridAddLabel}>Add category</Text>
+    </Pressable>
+  </>;
+  const noteField = <>
+    <Text style={s.addSectionLabel}>Note · optional</Text>
+    <TextInput value={p.note} onChangeText={p.setNote} onFocus={() => p.setNoteEditing(true)} onBlur={() => p.setNoteEditing(false)} placeholder={`What was this ${transactionLabel.toLowerCase()} for?`} placeholderTextColor={colors.muted} maxLength={140} returnKeyType="done" onSubmitEditing={() => { Keyboard.dismiss(); p.setNoteEditing(false); }} style={[s.addNoteInput, compact && s.addNoteInputCompact]} accessibilityLabel={`Optional ${transactionLabel.toLowerCase()} note`} />
+  </>;
   return <View onLayout={event => setAvailableHeight(event.nativeEvent.layout.height)} style={[s.tapFixed, { paddingHorizontal: 20, paddingTop: compact ? 4 : 10, paddingBottom: compact ? 4 : 10 }]}>
       <View style={s.wizardFrame}>
         <View style={s.wizardTop}>
-          <View style={s.wizardHeading}><Text style={s.wizardStepCount}>STEP {step + 1} OF 3</Text><Text style={s.wizardTitle}>{step === 0 ? transactionLabel : step === 1 ? 'Category' : 'Payment'}</Text></View>
-          <Pressable accessibilityRole="button" accessibilityLabel="More transaction options" onPress={() => setMoreOptionsOpen(true)} style={s.wizardOptionsButton}><Text style={s.moreOptionsTitle}>Options</Text></Pressable>
+          <View style={s.wizardHeading}><Text style={s.wizardStepCount}>{incomeSinglePage ? 'ONE PAGE' : `STEP ${step + 1} OF 3`}</Text><Text style={s.wizardTitle}>{step === 0 ? transactionLabel : step === 1 ? 'Category' : 'Payment'}</Text></View>
         </View>
-        <View style={s.wizardProgress}>{[0, 1, 2].map(index => <View key={index} style={[s.wizardProgressSegment, index <= step && s.wizardProgressActive]} />)}</View>
+        <View style={s.wizardProgress}>{(incomeSinglePage ? [0] : [0, 1, 2]).map(index => <View key={index} style={[s.wizardProgressSegment, (incomeSinglePage || index <= step) && s.wizardProgressActive]} />)}</View>
         <ScrollView
           style={s.wizardCard}
           contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', gap: 14, paddingVertical: 8 }}
@@ -1434,9 +1359,17 @@ function TapScreen(p: TapProps) {
           keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}
         >
-          {step === 0 && <View style={{ flexGrow: 1, justifyContent: 'space-between', paddingVertical: 10 }}>
+          {step === 0 && <View style={{ flexGrow: 1, justifyContent: incomeSinglePage ? 'flex-start' : 'space-between', gap: incomeSinglePage ? 14 : 0, paddingVertical: 10 }}>
+            <TransactionKindSelector value={p.kind} allowRefund={false} onChange={kind => {
+              p.setKind(kind);
+              if (kind === 'income') {
+                p.setNote('');
+                p.setNoteEditing(false);
+                Keyboard.dismiss();
+              }
+            }} />
             <View style={s.amountHero}>
-              <Text style={s.amountPrompt}>How much?</Text>
+              <Text style={s.amountPrompt}>{incomeSinglePage ? 'How much did you receive?' : 'How much?'}</Text>
               <Text numberOfLines={1} adjustsFontSizeToFit style={s.wizardAmount}>{`${p.currencyCode === 'LKR' ? 'Rs' : p.currencyCode} ${p.amount}`}</Text>
             </View>
             <View style={s.dateQuickRow}>
@@ -1452,38 +1385,30 @@ function TapScreen(p: TapProps) {
             </View>
             <View style={s.wizardDivider} />
             {!p.keyboardVisible && <View style={[s.keypad, { gap: keypadGap }]}>
-              {keypad.map((key, index) => <Pressable key={key} onPress={() => key === '⌫' ? p.backspace() : p.appendDigit(key)} style={({ pressed }) => [s.key, { height: keyHeight }, pressed && s.keyPressed, index === 11 && s.keySpecial]}>
+              {keypad.map((key, index) => <Pressable
+                key={key}
+                accessibilityRole="button"
+                accessibilityLabel={key === '⌫' ? 'Delete last digit' : key === '.' ? 'Decimal point' : `Enter ${key}`}
+                onPress={() => key === '⌫' ? p.backspace() : p.appendDigit(key)}
+                style={({ pressed }) => [s.key, { height: keyHeight }, pressed && s.keyPressed, index === 11 && s.keySpecial]}
+              >
                 <Text style={s.keyText}>{key === '⌫' ? '←' : key}</Text>
               </Pressable>)}
             </View>}
           </View>}
-          {step === 1 && <>
-            <Text style={s.wizardPrompt}>Choose a category</Text>
-            <Text style={s.wizardHelp}>{money(p.amountMinor, p.currencyCode)} · {transactionLabel}</Text>
-            <View style={s.categoryGrid}>
-              {p.categories.map(cat => <Pressable key={cat.id} accessibilityRole="button" accessibilityState={{ selected: p.categoryId === cat.id }} onPress={() => p.setCategoryId(cat.id)} style={[s.categoryGridOption, p.categoryId === cat.id && s.categoryGridOptionSelected]}>
-                <Text style={s.categoryGridEmoji}>{cat.emoji}</Text>
-                <Text numberOfLines={1} style={[s.categoryGridLabel, p.categoryId === cat.id && s.categoryGridLabelSelected]}>{cat.name}</Text>
-                {p.categoryId === cat.id && <Text style={s.categoryGridCheck}>✓</Text>}
-              </Pressable>)}
-            </View>
-            <Pressable accessibilityRole="button" onPress={p.onAddCategory} style={s.categoryGridAddButton}>
-              <Text style={s.categoryGridAddIcon}>＋</Text>
-              <Text style={s.categoryGridAddLabel}>Add category</Text>
-            </Pressable>
-            <Text style={s.addSectionLabel}>Note · optional</Text>
-            <TextInput value={p.note} onChangeText={p.setNote} onFocus={() => p.setNoteEditing(true)} onBlur={() => p.setNoteEditing(false)} placeholder="What was this expense for?" placeholderTextColor={colors.muted} maxLength={140} returnKeyType="done" onSubmitEditing={() => { Keyboard.dismiss(); p.setNoteEditing(false); }} style={[s.addNoteInput, compact && s.addNoteInputCompact]} accessibilityLabel="Optional transaction note" />
-          </>}
+          {step === 1 && !incomeSinglePage && <>{categorySelection}{noteField}</>}
           {step === 2 && <>
-            <Text style={s.wizardPrompt}>Choose how you paid</Text>
+            <Text style={s.wizardPrompt}>{p.kind === 'income' ? 'How did you receive it?' : p.kind === 'credit' ? 'How was the refund received?' : 'Choose how you paid'}</Text>
             <Text numberOfLines={1} style={s.wizardHelp}>{money(p.amountMinor, p.currencyCode)} · {selectedCategory?.name ?? 'Category'}</Text>
             <AddPaymentMethodSelector value={p.paymentMethod} onChange={p.setPaymentMethod} compact={compact} vertical />
             {p.paymentMethod === 'other' && <Text style={s.paymentHint}>Choose one option to continue.</Text>}
           </>}
         </ScrollView>
         <View style={s.wizardNavigation}>
-          {step > 0 && <Pressable accessibilityRole="button" onPress={goBack} style={s.wizardBackButton}><Text style={s.wizardBackText}>Back</Text></Pressable>}
-          {step < 2
+          {!incomeSinglePage && step > 0 && <Pressable accessibilityRole="button" onPress={goBack} style={s.wizardBackButton}><Text style={s.wizardBackText}>Back</Text></Pressable>}
+          {incomeSinglePage
+            ? <Pressable accessibilityRole="button" disabled={p.amountMinor <= 0} onPress={p.save} style={[s.wizardNextButton, p.amountMinor <= 0 && s.wizardNextDisabled]}><Text style={[s.wizardNextText, p.amountMinor <= 0 && s.wizardNextDisabledText]}>Save income</Text></Pressable>
+            : step < 2
             ? <Pressable accessibilityRole="button" disabled={step === 0 ? p.amountMinor <= 0 : !hasCategory} onPress={goNext} style={[s.wizardNextButton, (step === 0 ? p.amountMinor <= 0 : !hasCategory) && s.wizardNextDisabled]}><Text style={[s.wizardNextText, (step === 0 ? p.amountMinor <= 0 : !hasCategory) && s.wizardNextDisabledText]}>Next</Text></Pressable>
             : <Pressable accessibilityRole="button" disabled={p.paymentMethod === 'other'} onPress={p.save} style={[s.wizardNextButton, p.paymentMethod === 'other' && s.wizardNextDisabled]}><Text style={[s.wizardNextText, p.paymentMethod === 'other' && s.wizardNextDisabledText]}>{p.paymentMethod === 'other' ? 'Choose a method' : `Save ${transactionLabel.toLowerCase()}`}</Text></Pressable>}
         </View>
@@ -1493,14 +1418,11 @@ function TapScreen(p: TapProps) {
           <Pressable accessibilityRole="button" accessibilityLabel="Close additional transaction options" style={StyleSheet.absoluteFill} onPress={() => setMoreOptionsOpen(false)} />
           <View style={s.moreOptionsSheet}>
             <View style={s.moreOptionsHeading}><View><Text style={s.modalTitle}>More options</Text><Text style={s.settingsRowSub}>These details are optional.</Text></View><Pressable accessibilityRole="button" accessibilityLabel="Close options" onPress={() => setMoreOptionsOpen(false)} style={s.preferenceClose}><Text style={s.preferenceCloseText}>×</Text></Pressable></View>
-            <View style={s.optionGroup}><Text style={s.optionLabel}>Transaction type</Text><TransactionKindSelector value={p.kind} onChange={p.setKind} /></View>
             <View style={s.optionGroup}><Text style={s.optionLabel}>Date</Text><Pressable accessibilityRole="button" onPress={() => { setMoreOptionsOpen(false); p.onPickDate(); }} style={s.dateEditButton}><Text style={s.dateText}>{selectedDateLabel}</Text><Text style={s.muted}>Change</Text></Pressable></View>
             <View style={s.transactionActionRow}>
               <Pressable accessibilityRole="button" onPress={() => { setMoreOptionsOpen(false); p.onPickReceipt(); }} style={s.transactionAction}><Text style={s.transactionActionText}>{p.receiptUri ? '▣ Change receipt' : '＋ Add receipt'}</Text></Pressable>
-              {p.kind === 'expense' && <Pressable accessibilityRole="button" disabled={p.amountMinor <= 0} onPress={() => { setMoreOptionsOpen(false); p.onSplit(); }} style={[s.transactionAction, p.amountMinor <= 0 && s.quickFavoriteDisabled]}><Text style={s.transactionActionText}>Split purchase</Text></Pressable>}
-              {p.kind !== 'income' && <Pressable accessibilityRole="button" disabled={p.amountMinor <= 0} onPress={() => { setMoreOptionsOpen(false); p.onSaveFavorite(); }} style={[s.transactionAction, p.amountMinor <= 0 && s.quickFavoriteDisabled]}><Text style={s.transactionActionText}>☆ Save favorite</Text></Pressable>}
+              {p.kind === 'expense' && <Pressable accessibilityRole="button" disabled={p.amountMinor <= 0} onPress={() => { setMoreOptionsOpen(false); p.onSplit(); }} style={[s.transactionAction, p.amountMinor <= 0 && s.actionDisabled]}><Text style={s.transactionActionText}>Split purchase</Text></Pressable>}
             </View>
-            {p.favorites.length > 0 && <View style={s.optionGroup}><Text style={s.optionLabel}>Quick add</Text><ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.quickFavoriteList}>{p.favorites.map(favorite => <Pressable key={favorite.id} accessibilityRole="button" accessibilityLabel={`Prefill ${favorite.category_name} ${money(favorite.amount_minor, p.currencyCode)}`} onPress={() => { setMoreOptionsOpen(false); p.onSelectFavorite(favorite); setStep(0); }} style={s.quickFavoriteChip}><Text numberOfLines={1} style={s.quickFavoriteChipText}>{favorite.emoji} {favorite.category_name} · {money(favorite.amount_minor, p.currencyCode)}</Text></Pressable>)}</ScrollView></View>}
             <Pressable accessibilityRole="button" onPress={() => setMoreOptionsOpen(false)} style={s.moreOptionsDone}><Text style={s.moreOptionsDoneText}>Done</Text></Pressable>
           </View>
         </View>
@@ -1508,11 +1430,11 @@ function TapScreen(p: TapProps) {
   </View>;
 }
 
-function TransactionKindSelector({ value, onChange }: { value: TransactionKind; onChange: (value: TransactionKind) => void }) {
+function TransactionKindSelector({ value, onChange, allowRefund = false }: { value: TransactionKind; onChange: (value: TransactionKind) => void; allowRefund?: boolean }) {
   const options: Array<{ value: TransactionKind; label: string }> = [
     { value: 'expense', label: 'Expense' },
     { value: 'income', label: 'Income' },
-    { value: 'credit', label: 'Refund' },
+    ...(allowRefund ? [{ value: 'credit' as const, label: 'Refund' }] : []),
   ];
   return <View style={s.transactionSelectorRow}>
     {options.map(option => <Pressable key={option.value} accessibilityRole="button" accessibilityState={{ selected: value === option.value }} onPress={() => onChange(option.value)} style={[s.transactionSelector, value === option.value && s.transactionSelectorActive]}>
@@ -1614,6 +1536,7 @@ const ROW_ACTIONS_WIDTH = 184;
 
 function SwipeableExpenseRow({ item, archived, currencyCode, onEdit, onDelete, onRestore }: { item: ExpenseRow; currencyCode: string; archived: boolean; onEdit: () => void; onDelete: () => void; onRestore: () => void }) {
   const translateX = React.useRef(new Animated.Value(0)).current;
+  const entryLabel = item.kind === 'income' ? 'income' : item.category_name;
   const snap = (value: number) => Animated.spring(translateX, { toValue: value, useNativeDriver: false, speed: 24, bounciness: 0 }).start();
   const panResponder = useMemo(() => PanResponder.create({
     onMoveShouldSetPanResponder: (_, gesture) => Math.abs(gesture.dx) > 18 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.25,
@@ -1625,18 +1548,18 @@ function SwipeableExpenseRow({ item, archived, currencyCode, onEdit, onDelete, o
     <View style={s.rowActions}>
       {archived
         ? <>
-          <Pressable accessibilityRole="button" accessibilityLabel={`Restore ${item.category_name} entry`} onPress={() => { snap(0); onRestore(); }} style={[s.rowAction, s.restoreAction]}><Text style={s.rowActionText}>Restore</Text></Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel={`Delete ${item.category_name} entry`} onPress={() => { snap(0); onDelete(); }} style={[s.rowAction, s.deleteAction]}><Text style={s.rowActionText}>Delete</Text></Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel={`Restore ${entryLabel} entry`} onPress={() => { snap(0); onRestore(); }} style={[s.rowAction, s.restoreAction]}><Text style={s.rowActionText}>Restore</Text></Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel={`Delete ${entryLabel} entry`} onPress={() => { snap(0); onDelete(); }} style={[s.rowAction, s.deleteAction]}><Text style={s.rowActionText}>Delete</Text></Pressable>
         </>
         : <>
-          <Pressable accessibilityRole="button" accessibilityLabel={`Edit ${item.category_name} entry`} onPress={() => { snap(0); onEdit(); }} style={[s.rowAction, s.editAction]}><Text style={s.rowActionText}>Edit</Text></Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel={`Delete ${item.category_name} entry`} onPress={() => { snap(0); onDelete(); }} style={[s.rowAction, s.deleteAction]}><Text style={s.rowActionText}>Delete</Text></Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel={`Edit ${entryLabel} entry`} onPress={() => { snap(0); onEdit(); }} style={[s.rowAction, s.editAction]}><Text style={s.rowActionText}>Edit</Text></Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel={`Delete ${entryLabel} entry`} onPress={() => { snap(0); onDelete(); }} style={[s.rowAction, s.deleteAction]}><Text style={s.rowActionText}>Delete</Text></Pressable>
         </>}
     </View>
     <Animated.View {...panResponder.panHandlers} style={[s.expenseContent, { transform: [{ translateX }] }]}>
-      <View style={[s.emojiTile, { backgroundColor: item.category_color }]}><Text style={s.rowEmoji}>{item.emoji}</Text></View>
-      <View style={s.rowDetails}><Text style={s.rowTitle}>{item.category_name}{item.split_group_id ? ' · Split' : item.kind === 'credit' ? ' · Refund' : item.kind === 'income' ? ' · Income' : ''}</Text><Text numberOfLines={1} style={s.rowSubtitle}>{[item.note, item.receipt_uri ? 'Receipt' : ''].filter(Boolean).join(' · ') || ' '}</Text></View>
-      <View style={s.rowAmount}><Text style={[s.amountLine, item.kind !== 'expense' && { color: colors.teal }]}>{item.kind !== 'expense' ? '+' : ''}{money(item.amount_minor, currencyCode)}</Text><Text numberOfLines={1} style={[s.rowSubtitle, { color: paymentMethodColor(item.payment_method) }]}>{paymentMethodLabel(item.payment_method)} · {new Date(item.occurred_at).toLocaleTimeString('en', { hour: 'numeric', minute: '2-digit' })}</Text></View>
+      <View style={[s.emojiTile, item.kind === 'income' ? { backgroundColor: '#153B38' } : { backgroundColor: item.category_color }]}><Text style={s.rowEmoji}>{item.kind === 'income' ? '💰' : item.emoji}</Text></View>
+      <View style={s.rowDetails}><Text style={s.rowTitle}>{item.kind === 'income' ? 'Income' : `${item.category_name}${item.split_group_id ? ' · Split' : item.kind === 'credit' ? ' · Refund' : ''}`}</Text><Text numberOfLines={1} style={s.rowSubtitle}>{[item.note, item.receipt_uri ? 'Receipt' : ''].filter(Boolean).join(' · ') || ' '}</Text></View>
+      <View style={s.rowAmount}><Text style={[s.amountLine, item.kind !== 'expense' && { color: colors.teal }]}>{item.kind !== 'expense' ? '+' : ''}{money(item.amount_minor, currencyCode)}</Text><Text numberOfLines={1} style={[s.rowSubtitle, item.kind !== 'income' && { color: paymentMethodColor(item.payment_method) }]}>{item.kind === 'income' ? new Date(item.occurred_at).toLocaleTimeString('en', { hour: 'numeric', minute: '2-digit' }) : `${paymentMethodLabel(item.payment_method)} · ${new Date(item.occurred_at).toLocaleTimeString('en', { hour: 'numeric', minute: '2-digit' })}`}</Text></View>
     </Animated.View>
   </View>;
 }
@@ -1647,16 +1570,20 @@ function EditExpenseModal({ item, categories: categoryList, amount, setAmount, c
       <Text style={s.modalTitle}>Edit transaction</Text>
       <Text style={s.fieldLabel}>Amount · {currencyCode}</Text>
       <TextInput value={amount} onChangeText={setAmount} keyboardType="decimal-pad" style={s.budgetInput} accessibilityLabel="Transaction amount" />
-      <Text style={s.fieldLabel}>Category</Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.editCategories}>{categoryList.map(category => <Pressable key={category.id} onPress={() => setCategoryId(category.id)} style={[s.categoryPill, categoryId === category.id && s.categorySelected]}><Text style={s.categoryLabel}>{category.emoji} {category.name}</Text></Pressable>)}</ScrollView>
-      <Text style={s.fieldLabel}>Note</Text>
-      <TextInput value={note} onChangeText={setNote} placeholder="Optional note" placeholderTextColor={colors.muted} maxLength={140} style={s.noteInput} accessibilityLabel="Transaction note" />
+      {kind !== 'income' && <>
+        <Text style={s.fieldLabel}>Category</Text>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.editCategories}>{categoryList.map(category => <Pressable key={category.id} onPress={() => setCategoryId(category.id)} style={[s.categoryPill, categoryId === category.id && s.categorySelected]}><Text style={s.categoryLabel}>{category.emoji} {category.name}</Text></Pressable>)}</ScrollView>
+      </>}
+      {kind !== 'income' && <>
+        <Text style={s.fieldLabel}>Note</Text>
+        <TextInput value={note} onChangeText={setNote} placeholder="Optional note" placeholderTextColor={colors.muted} maxLength={140} style={s.noteInput} accessibilityLabel="Transaction note" />
+      </>}
       <Text style={s.fieldLabel}>Date</Text>
       <Pressable accessibilityRole="button" onPress={onPickDate} style={s.dateEditButton}><Text style={s.dateText}>{date.toLocaleDateString('en', { year: 'numeric', month: 'long', day: 'numeric' })}</Text><Text style={s.muted}>Change</Text></Pressable>
-      <TransactionKindSelector value={kind} onChange={setKind} />
-      <PaymentMethodSelector value={paymentMethod} onChange={setPaymentMethod} />
-      <Pressable accessibilityRole="button" onPress={onPickReceipt} style={s.transactionAction}><Text style={s.transactionActionText}>{receiptUri ? 'Replace receipt photo' : '＋ Attach receipt photo'}</Text></Pressable>
-      {receiptUri && <Image source={{ uri: receiptUri }} resizeMode="cover" style={s.receiptPreview} accessibilityLabel="Attached receipt photo" />}
+      <TransactionKindSelector value={kind} allowRefund={kind === 'credit'} onChange={setKind} />
+      {kind !== 'income' && <PaymentMethodSelector value={paymentMethod} onChange={setPaymentMethod} />}
+      {kind !== 'income' && <Pressable accessibilityRole="button" onPress={onPickReceipt} style={s.transactionAction}><Text style={s.transactionActionText}>{receiptUri ? 'Replace receipt photo' : '＋ Attach receipt photo'}</Text></Pressable>}
+      {kind !== 'income' && receiptUri && <Image source={{ uri: receiptUri }} resizeMode="cover" style={s.receiptPreview} accessibilityLabel="Attached receipt photo" />}
       <Pressable accessibilityRole="button" onPress={onSave} style={s.primaryButton}><Text style={s.primaryButtonText}>Save changes</Text></Pressable>
       {item && <Pressable accessibilityRole="button" onPress={onArchive} style={s.archiveButton}><Text style={s.archiveButtonText}>Archive transaction</Text></Pressable>}
       <Pressable accessibilityRole="button" onPress={onClose} style={s.cancelButton}><Text style={s.muted}>Cancel</Text></Pressable>
@@ -1664,9 +1591,9 @@ function EditExpenseModal({ item, categories: categoryList, amount, setAmount, c
   </Modal>;
 }
 
-function SettingsScreen({ preferences, budget, currencyCode, categories: categoryList, items, recurringTransactions, savingsGoals, csvProfiles, quickFavorites, recordingRecurringId, cycle, lockBusy, onClose, onChooseCurrency, onChooseLanguage, onEditBudget, onAddCategory, onEditCategory, onRemoveCategory, onReorderCategory, onAddSavingsGoal, onEditSavingsGoal, onRemoveSavingsGoal, onAddContribution, onViewContributions, onRemoveCsvProfile, onAddRecurring, onEditRecurring, onRemoveRecurring, onRecordRecurring, onRemoveFavorite, onToggleReminders, onOpenGuide, onExportCsv, onImportCsv, onExportBackup, onRestoreBackup, onClearData, onToggleAppLock }: {
+function SettingsScreen({ preferences, budget, currencyCode, categories: categoryList, items, recurringTransactions, savingsGoals, csvProfiles, recordingRecurringId, cycle, lockBusy, onClose, onChooseCurrency, onChooseLanguage, onEditBudget, onAddCategory, onEditCategory, onRemoveCategory, onReorderCategory, onAddSavingsGoal, onEditSavingsGoal, onRemoveSavingsGoal, onAddContribution, onViewContributions, onRemoveCsvProfile, onAddRecurring, onEditRecurring, onRemoveRecurring, onRecordRecurring, onToggleReminders, onOpenGuide, onExportCsv, onImportCsv, onExportBackup, onRestoreBackup, onClearData, onToggleAppLock }: {
   preferences: AppPreferences; budget: BudgetSettings; currencyCode: string; categories: CategoryRow[]; items: ExpenseRow[];
-  recurringTransactions: RecurringTransactionRow[]; savingsGoals: SavingsGoalRow[]; csvProfiles: CsvImportProfileRow[]; quickFavorites: QuickFavoriteRow[]; recordingRecurringId: string | null;
+  recurringTransactions: RecurringTransactionRow[]; savingsGoals: SavingsGoalRow[]; csvProfiles: CsvImportProfileRow[]; recordingRecurringId: string | null;
   cycle: { start: Date; end: Date }; lockBusy: boolean; onClose: () => void; onChooseCurrency: () => void;
   onChooseLanguage: () => void; onEditBudget: () => void; onAddCategory: () => void;
   onEditCategory: (category: CategoryRow) => void; onRemoveCategory: (category: CategoryRow) => void;
@@ -1675,12 +1602,15 @@ function SettingsScreen({ preferences, budget, currencyCode, categories: categor
   onRemoveCsvProfile: (profile: CsvImportProfileRow) => void;
   onReorderCategory: (from: number, to: number) => void; onAddRecurring: () => void;
   onEditRecurring: (item: RecurringTransactionRow) => void; onRemoveRecurring: (item: RecurringTransactionRow) => void;
-  onRecordRecurring: (item: RecurringTransactionRow) => void; onRemoveFavorite: (item: QuickFavoriteRow) => void;
+  onRecordRecurring: (item: RecurringTransactionRow) => void;
   onToggleReminders: () => void;
   onOpenGuide: (key: 'shortcut' | 'backTap' | 'siri' | 'widget') => void; onExportCsv: () => void;
   onImportCsv: () => void; onExportBackup: () => void; onRestoreBackup: () => void; onClearData: () => void;
   onToggleAppLock: () => void;
 }) {
+  const savingsTargetTotal = savingsGoals.reduce((sum, goal) => sum + goal.target_minor, 0);
+  const savingsSavedTotal = savingsGoals.reduce((sum, goal) => sum + goal.saved_minor, 0);
+  const savingsOverallProgress = savingsTargetTotal > 0 ? savingsGoalProgress(savingsSavedTotal, savingsTargetTotal) : 0;
   return <View style={[s.settingsScreen, { overflow: 'hidden' }]}>
     <BlurView pointerEvents="none" intensity={18} tint="dark" style={StyleSheet.absoluteFill} />
     <View style={[s.settingsHeader, s.settingsHeaderRefined]}>
@@ -1698,16 +1628,20 @@ function SettingsScreen({ preferences, budget, currencyCode, categories: categor
       <Text style={[s.settingsSectionTitle, s.settingsSectionSpaced]}>SAVINGS GOALS</Text>
       <Text style={s.settingsHelper}>Track progress manually. Goal contributions do not create or change transactions.</Text>
       <View style={s.quickActionsCard}>
+        {savingsGoals.length > 0 && <View style={s.savingsOverviewCard}>
+          <View style={s.savingsOverviewHeader}>
+            <View><Text style={s.savingsOverviewEyebrow}>TOTAL SAVED</Text><Text style={s.savingsOverviewAmount}>{money(savingsSavedTotal, currencyCode)}</Text></View>
+            <Text style={s.savingsOverviewPercent}>{Math.round(savingsOverallProgress * 100)}%</Text>
+          </View>
+          <View accessibilityRole="progressbar" accessibilityLabel="Combined savings goal progress" accessibilityValue={{ min: 0, max: 100, now: Math.round(savingsOverallProgress * 100) }} style={s.savingsOverviewTrack}>
+            <View style={[s.savingsOverviewFill, { width: `${savingsOverallProgress * 100}%` }]} />
+          </View>
+          <Text style={s.savingsOverviewFootnote}>{savingsGoals.length} goal{savingsGoals.length === 1 ? '' : 's'} · {money(Math.max(0, savingsTargetTotal - savingsSavedTotal), currencyCode)} remaining across targets</Text>
+        </View>}
         {savingsGoals.length === 0
-          ? <Text style={s.recurringEmpty}>Set a target and update your saved amount as you make progress.</Text>
+          ? <View style={s.savingsEmptyState}><Text style={s.savingsEmptyIcon}>◎</Text><Text style={s.savingsEmptyTitle}>Start with one goal</Text><Text style={s.savingsEmptyDescription}>Set a target, then record contributions as you save. Your goals stay separate from expenses and budgets.</Text></View>
           : savingsGoals.map(goal => <SavingsGoalSettingsRow key={goal.id} goal={goal} currencyCode={currencyCode} onEdit={() => onEditSavingsGoal(goal)} onRemove={() => onRemoveSavingsGoal(goal)} onAddContribution={() => onAddContribution(goal)} onViewContributions={() => onViewContributions(goal)} />)}
         <Pressable accessibilityRole="button" onPress={onAddSavingsGoal} style={s.addCategoryButton}><Text style={s.addCategoryText}>＋ Add savings goal</Text></Pressable>
-      </View>
-      <Text style={[s.settingsSectionTitle, s.settingsSectionSpaced]}>QUICK FAVORITES</Text>
-      <View style={s.quickActionsCard}>
-        {quickFavorites.length === 0
-          ? <Text style={s.recurringEmpty}>Save an amount, category, and note on the Add screen to reuse it.</Text>
-          : quickFavorites.map(favorite => <View key={favorite.id} style={s.favoriteSettingsRow}><Text style={s.favoriteSettingsLabel}>{favorite.emoji} {favorite.category_name} · {money(favorite.amount_minor, currencyCode)}{favorite.note ? ` · ${favorite.note}` : ''}</Text><Pressable accessibilityRole="button" accessibilityLabel={`Remove ${favorite.category_name} quick favorite`} onPress={() => onRemoveFavorite(favorite)} style={s.favoriteRemoveButton}><Text style={s.favoriteRemoveText}>×</Text></Pressable></View>)}
       </View>
       <Text style={[s.settingsSectionTitle, s.settingsSectionSpaced]}>RECURRING TRANSACTIONS</Text>
       <Text style={s.settingsHelper}>Review each scheduled expense and record it when it’s due. Nothing is added automatically.</Text>
@@ -1753,14 +1687,26 @@ function QuickSettingsRow({ icon, title, detail, action, onPress }: { icon: stri
 
 function SavingsGoalSettingsRow({ goal, currencyCode, onEdit, onRemove, onAddContribution, onViewContributions }: { goal: SavingsGoalRow; currencyCode: string; onEdit: () => void; onRemove: () => void; onAddContribution: () => void; onViewContributions: () => void }) {
   const progress = savingsGoalProgress(goal.saved_minor, goal.target_minor);
-  return <View style={s.goalSettingsRow}>
+  const completed = progress >= 1;
+  const remaining = Math.max(0, goal.target_minor - goal.saved_minor);
+  return <View style={[s.goalSettingsRow, s.goalSettingsRowRefined]}>
     <View style={s.goalSettingsMain}>
-      <Pressable accessibilityRole="button" accessibilityLabel={`Edit ${goal.title} savings goal`} onPress={onEdit} style={s.goalEditTarget}>
-        <View style={s.goalSettingsLine}><Text numberOfLines={1} style={s.quickSettingsTitle}>{goal.title}</Text><Text style={s.goalPercent}>{Math.round(progress * 100)}%</Text></View>
+      <Pressable accessibilityRole="button" accessibilityLabel={`Edit ${goal.title} savings goal, ${Math.round(progress * 100)} percent complete, ${money(goal.saved_minor, currencyCode)} saved of ${money(goal.target_minor, currencyCode)}`} accessibilityHint="Opens goal details" onPress={onEdit} style={({ pressed }) => [s.goalEditTarget, pressed && s.goalEditPressed]}>
+        <View style={s.goalSettingsLine}>
+          <View style={s.goalTitleGroup}>
+            <Text numberOfLines={1} style={s.quickSettingsTitle}>{goal.title}</Text>
+            <Text style={[s.goalStatus, completed && s.goalStatusComplete]}>{completed ? 'Goal reached' : `${money(remaining, currencyCode)} to go`}</Text>
+          </View>
+          <Text style={s.goalPercent}>{Math.round(progress * 100)}%</Text>
+        </View>
         <View style={s.goalTrack}><View style={[s.categoryFill, s.goalFill, { width: `${progress * 100}%` }]} /></View>
-        <Text style={s.quickSettingsDetail}>{money(goal.saved_minor, currencyCode)} saved of {money(goal.target_minor, currencyCode)}{progress >= 1 ? ' · Goal reached' : ''}</Text>
+        <View style={s.goalAmountLine}><Text style={s.goalAmountText}>{money(goal.saved_minor, currencyCode)} saved</Text><Text style={s.goalAmountText}>Target {money(goal.target_minor, currencyCode)}</Text></View>
       </Pressable>
-      <View style={s.goalActions}><Pressable accessibilityRole="button" onPress={onAddContribution} style={s.goalActionButton}><Text style={s.goalActionText}>＋ Add</Text></Pressable><Pressable accessibilityRole="button" onPress={onViewContributions} style={s.goalActionButton}><Text style={s.goalActionText}>History</Text></Pressable><Pressable accessibilityRole="button" accessibilityLabel={`Delete ${goal.title} savings goal`} onPress={onRemove} style={s.goalRemoveButton}><Text style={s.categoryRemoveText}>×</Text></Pressable></View>
+      <View style={[s.goalActions, s.goalActionsRefined]}>
+        <Pressable accessibilityRole="button" accessibilityLabel={`Add contribution to ${goal.title}`} onPress={onAddContribution} style={s.goalActionPrimary}><Text style={s.goalActionPrimaryText}>＋ Add contribution</Text></Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel={`View ${goal.title} contribution history`} onPress={onViewContributions} style={s.goalHistoryButton}><Text style={s.goalActionText}>History</Text></Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel={`Delete ${goal.title} savings goal`} onPress={onRemove} style={s.goalRemoveButtonAccessible}><Text style={s.categoryRemoveText}>×</Text></Pressable>
+      </View>
     </View>
   </View>;
 }
@@ -2002,45 +1948,46 @@ function CategoryEditor({ visible, item, name, setName, emoji, setEmoji, budget,
   </Modal>;
 }
 
-function SavingsGoalEditor({ visible, editing, title, setTitle, target, setTarget, saved, setSaved, currencyCode, onClose, onSave }: {
+function SavingsGoalEditor({ visible, editing, title, setTitle, target, setTarget, saved, setSaved, currencyCode, busy, onClose, onSave }: {
   visible: boolean; editing: boolean; title: string; setTitle: (value: string) => void;
   target: string; setTarget: (value: string) => void; saved: string; setSaved: (value: string) => void;
-  currencyCode: string; onClose: () => void; onSave: () => void;
+  currencyCode: string; busy: boolean; onClose: () => void; onSave: () => void;
 }) {
-  return <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-    <View style={s.modalCenterShade}><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.goalModalContent}>
-      <View style={s.featureModalCard}>
+  return <Modal visible={visible} transparent animationType="slide" onRequestClose={() => { if (!busy) onClose(); }}>
+    <View style={s.goalModalShade}><ScrollView style={s.goalModalScroll} keyboardShouldPersistTaps="handled" contentContainerStyle={s.goalModalContentResponsive}>
+      <View style={[s.featureModalCard, s.goalModalCard]}>
         <Text style={s.modalTitle}>{editing ? 'Update savings goal' : 'New savings goal'}</Text>
         <Text style={s.fieldLabel}>Goal name</Text>
-        <TextInput value={title} onChangeText={setTitle} placeholder="e.g. Emergency fund" placeholderTextColor={colors.muted} maxLength={40} style={s.budgetInput} accessibilityLabel="Savings goal name" />
+        <TextInput editable={!busy} value={title} onChangeText={setTitle} placeholder="e.g. Emergency fund" placeholderTextColor={colors.muted} maxLength={40} style={s.budgetInput} accessibilityLabel="Savings goal name" />
         <Text style={s.fieldLabel}>Target amount · {currencyCode}</Text>
-        <TextInput value={target} onChangeText={setTarget} keyboardType="decimal-pad" placeholder="0.00" placeholderTextColor={colors.muted} style={s.budgetInput} accessibilityLabel="Savings goal target amount" />
+        <TextInput editable={!busy} value={target} onChangeText={setTarget} keyboardType="decimal-pad" placeholder="0.00" placeholderTextColor={colors.muted} style={s.budgetInput} accessibilityLabel="Savings goal target amount" />
         {editing
           ? <Text style={s.settingsRowSub}>Saved so far: {money(amountToMinor(saved), currencyCode)}. Use Add to record a dated contribution.</Text>
-          : <><Text style={s.fieldLabel}>Already saved · {currencyCode} · optional</Text><TextInput value={saved} onChangeText={setSaved} keyboardType="decimal-pad" placeholder="0.00" placeholderTextColor={colors.muted} style={s.budgetInput} accessibilityLabel="Savings goal amount already saved" /></>}
+          : <><Text style={s.fieldLabel}>Already saved · {currencyCode} · optional</Text><TextInput editable={!busy} value={saved} onChangeText={setSaved} keyboardType="decimal-pad" placeholder="0.00" placeholderTextColor={colors.muted} style={s.budgetInput} accessibilityLabel="Savings goal amount already saved" /></>}
         <Text style={s.settingsRowSub}>Tracky stores this separately; it won’t add a transaction or change your budget.</Text>
-        <View style={s.categoryEditorActions}><Pressable accessibilityRole="button" onPress={onClose} style={s.cancelAction}><Text style={s.cancelActionText}>Cancel</Text></Pressable><Pressable accessibilityRole="button" onPress={onSave} style={s.primaryButton}><Text style={s.primaryButtonText}>{editing ? 'Save changes' : 'Create goal'}</Text></Pressable></View>
+        <View style={s.categoryEditorActions}><Pressable accessibilityRole="button" disabled={busy} onPress={onClose} style={[s.cancelAction, busy && s.csvImportDisabled]}><Text style={s.cancelActionText}>Cancel</Text></Pressable><Pressable accessibilityRole="button" disabled={busy} onPress={onSave} style={[s.primaryButton, busy && s.csvImportDisabled]}><Text style={s.primaryButtonText}>{busy ? 'Saving…' : editing ? 'Save changes' : 'Create goal'}</Text></Pressable></View>
       </View>
     </ScrollView></View>
   </Modal>;
 }
 
-function SavingsContributionEditor({ visible, goal, amount, setAmount, date, setDate, note, setNote, currencyCode, onClose, onSave }: {
-  visible: boolean; goal: SavingsGoalRow | null; amount: string; setAmount: (value: string) => void; date: string; setDate: (value: string) => void;
-  note: string; setNote: (value: string) => void; currencyCode: string; onClose: () => void; onSave: () => void;
+function SavingsContributionEditor({ visible, goal, amount, setAmount, date, onPickDate, note, setNote, currencyCode, busy, onClose, onSave }: {
+  visible: boolean; goal: SavingsGoalRow | null; amount: string; setAmount: (value: string) => void; date: Date; onPickDate: () => void;
+  note: string; setNote: (value: string) => void; currencyCode: string; busy: boolean; onClose: () => void; onSave: () => void;
 }) {
-  return <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-    <View style={s.modalCenterShade}><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.goalModalContent}>
-      <View style={s.featureModalCard}>
+  return <Modal visible={visible} transparent animationType="slide" onRequestClose={() => { if (!busy) onClose(); }}>
+    <View style={s.goalModalShade}><ScrollView style={s.goalModalScroll} keyboardShouldPersistTaps="handled" contentContainerStyle={s.goalModalContentResponsive}>
+      <View style={[s.featureModalCard, s.goalModalCard]}>
         <Text style={s.modalTitle}>Add contribution</Text>
         <Text style={s.settingsRowSub}>{goal?.title ?? 'Savings goal'}</Text>
+        <Text style={s.settingsRowSub}>This updates savings progress only; it won’t create an expense or change your budget.</Text>
         <Text style={s.fieldLabel}>Amount · {currencyCode}</Text>
-        <TextInput value={amount} onChangeText={setAmount} keyboardType="decimal-pad" placeholder="0.00" placeholderTextColor={colors.muted} style={s.budgetInput} accessibilityLabel="Contribution amount" />
-        <Text style={s.fieldLabel}>Date · YYYY-MM-DD</Text>
-        <TextInput value={date} onChangeText={setDate} placeholder="2026-11-30" placeholderTextColor={colors.muted} style={s.budgetInput} accessibilityLabel="Contribution date" />
+        <TextInput editable={!busy} value={amount} onChangeText={setAmount} keyboardType="decimal-pad" placeholder="0.00" placeholderTextColor={colors.muted} style={s.budgetInput} accessibilityLabel="Contribution amount" />
+        <Text style={s.fieldLabel}>Contribution date</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel={`Choose contribution date, ${date.toLocaleDateString('en', { month: 'long', day: 'numeric', year: 'numeric' })}`} disabled={busy} onPress={onPickDate} style={[s.goalDateButton, busy && s.csvImportDisabled]}><Text style={s.goalDateButtonText}>{date.toLocaleDateString('en', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}</Text><Text style={s.goalDateButtonText}>Change ›</Text></Pressable>
         <Text style={s.fieldLabel}>Note · optional</Text>
-        <TextInput value={note} onChangeText={setNote} maxLength={140} placeholder="e.g. Monthly savings" placeholderTextColor={colors.muted} style={s.noteInput} accessibilityLabel="Contribution note" />
-        <View style={s.categoryEditorActions}><Pressable accessibilityRole="button" onPress={onClose} style={s.cancelAction}><Text style={s.cancelActionText}>Cancel</Text></Pressable><Pressable accessibilityRole="button" onPress={onSave} style={s.primaryButton}><Text style={s.primaryButtonText}>Add contribution</Text></Pressable></View>
+        <TextInput editable={!busy} value={note} onChangeText={setNote} maxLength={140} placeholder="e.g. Monthly savings" placeholderTextColor={colors.muted} style={s.noteInput} accessibilityLabel="Contribution note" />
+        <View style={s.categoryEditorActions}><Pressable accessibilityRole="button" disabled={busy} onPress={onClose} style={[s.cancelAction, busy && s.csvImportDisabled]}><Text style={s.cancelActionText}>Cancel</Text></Pressable><Pressable accessibilityRole="button" disabled={busy} onPress={onSave} style={[s.primaryButton, busy && s.csvImportDisabled]}><Text style={s.primaryButtonText}>{busy ? 'Saving…' : 'Add contribution'}</Text></Pressable></View>
       </View>
     </ScrollView></View>
   </Modal>;
@@ -2051,10 +1998,11 @@ function SavingsContributionHistory({ visible, goal, rows, currencyCode, onClose
     <View style={s.modalCenterShade}><View style={s.contributionHistoryCard}>
       <Text style={s.modalTitle}>{goal?.title ?? 'Goal'} history</Text>
       <Text style={s.settingsRowSub}>Total saved: {money(goal?.saved_minor ?? 0, currencyCode)}</Text>
+      <Text style={s.settingsRowSub}>{rows.length} contribution{rows.length === 1 ? '' : 's'} recorded</Text>
       <ScrollView style={s.contributionHistoryList}>
         {rows.length === 0
-          ? <Text style={s.categoryEmpty}>No contributions recorded yet.</Text>
-          : rows.map(row => <View key={row.id} style={s.contributionHistoryRow}><View style={s.recurringDetails}><Text style={s.quickSettingsTitle}>{row.note || 'Contribution'}</Text><Text style={s.quickSettingsDetail}>{row.contributed_on}</Text></View><Text style={s.categoryAnalyticsAmount}>+{money(row.amount_minor, currencyCode)}</Text></View>)}
+          ? <Text style={s.categoryEmpty}>No contributions yet. Add one whenever you put money toward this goal.</Text>
+          : rows.map(row => <View key={row.id} style={s.contributionHistoryRow}><View style={s.recurringDetails}><Text style={s.quickSettingsTitle}>{row.note || 'Contribution'}</Text><Text style={s.quickSettingsDetail}>{new Date(`${row.contributed_on}T12:00:00`).toLocaleDateString('en', { month: 'short', day: 'numeric', year: 'numeric' })}</Text></View><Text style={s.categoryAnalyticsAmount}>+{money(row.amount_minor, currencyCode)}</Text></View>)}
       </ScrollView>
       <Pressable accessibilityRole="button" onPress={onClose} style={s.cancelButton}><Text style={s.muted}>Done</Text></Pressable>
     </View></View>
@@ -2080,7 +2028,7 @@ function SplitExpenseEditor({ visible, totalMinor, currencyCode, categories: cat
           </ScrollView>
           <TextInput value={part.amount} onChangeText={value => onChangePart(part.id, { amount: value })} keyboardType="decimal-pad" placeholder="0.00" placeholderTextColor={colors.muted} style={s.budgetInput} accessibilityLabel={`Split part ${index + 1} amount`} />
         </View>)}
-        <Pressable accessibilityRole="button" disabled={parts.length >= 10} onPress={onAddPart} style={[s.splitAddButton, parts.length >= 10 && s.quickFavoriteDisabled]}><Text style={s.transactionActionText}>＋ Add category part</Text></Pressable>
+        <Pressable accessibilityRole="button" disabled={parts.length >= 10} onPress={onAddPart} style={[s.splitAddButton, parts.length >= 10 && s.actionDisabled]}><Text style={s.transactionActionText}>＋ Add category part</Text></Pressable>
         <Text style={s.settingsRowSub}>Each part is saved as a categorized expense with the same note, date, and payment method.</Text>
         <View style={s.categoryEditorActions}><Pressable accessibilityRole="button" onPress={onClose} style={s.cancelAction}><Text style={s.cancelActionText}>Cancel</Text></Pressable><Pressable accessibilityRole="button" onPress={onSave} style={s.primaryButton}><Text style={s.primaryButtonText}>Save split</Text></Pressable></View>
       </View>
@@ -2127,7 +2075,7 @@ function DonutChart({ categories: categoryItems, total, currencyCode }: { catego
   </Svg>;
 }
 
-function AnalyticsScreen({ items, categories: categoryList, recurringTransactions, budget, budgetSpent, currencyCode, onOpenSettings, onExportCsv, onExportPdf }: { items: ExpenseRow[]; categories: CategoryRow[]; recurringTransactions: RecurringTransactionRow[]; budget: BudgetSettings; budgetSpent: number; currencyCode: string; onOpenSettings: () => void; onExportCsv: (report: SpendingReport, options: ReportExportOptions) => void; onExportPdf: (report: SpendingReport, options: ReportExportOptions) => void }) {
+function AnalyticsScreen({ items, categories: categoryList, recurringTransactions, budget, budgetSpent, currencyCode, onOpenSettings, onEditBudget, onExportCsv, onExportPdf }: { items: ExpenseRow[]; categories: CategoryRow[]; recurringTransactions: RecurringTransactionRow[]; budget: BudgetSettings; budgetSpent: number; currencyCode: string; onOpenSettings: () => void; onEditBudget: () => void; onExportCsv: (report: SpendingReport, options: ReportExportOptions) => void; onExportPdf: (report: SpendingReport, options: ReportExportOptions) => void }) {
   const pendingExport = useRef<{ format: 'CSV' | 'PDF'; report: SpendingReport; options: ReportExportOptions } | null>(null);
   const [period, setPeriod] = useState<SpendingPeriod>('Month');
   const [exportDialogVisible, setExportDialogVisible] = useState(false);
@@ -2180,6 +2128,13 @@ function AnalyticsScreen({ items, categories: categoryList, recurringTransaction
   }));
   const spendingComparison = period === 'Month' ? compareSpendingPeriods(spent, previousSpent) : null;
   const remaining = budget.monthlyBudgetMinor === null ? null : budget.monthlyBudgetMinor - budgetSpent;
+  const isOverBudget = remaining !== null && remaining < 0;
+  const budgetProgress = budget.monthlyBudgetMinor
+    ? Math.min(1, Math.max(0, budgetSpent / budget.monthlyBudgetMinor))
+    : 0;
+  const budgetUsedPercent = budget.monthlyBudgetMinor
+    ? Math.max(0, Math.round(budgetSpent / budget.monthlyBudgetMinor * 100))
+    : 0;
   const categoryBreakdown = items.reduce<Array<{ id: string; name: string; emoji: string; amount: number }>>((totals, item) => {
     const date = new Date(item.occurred_at);
     if (date < range.start || date >= range.through || item.kind === 'income') return totals;
@@ -2233,7 +2188,9 @@ function AnalyticsScreen({ items, categories: categoryList, recurringTransaction
       day,
       spentMinor: filteredTotal(dayItems),
       incomeMinor: dayItems.filter(item => item.kind === 'income').reduce((sum, item) => sum + item.amount_minor, 0),
+      hasSpending: dayItems.some(item => item.kind !== 'income'),
       hasBill: bills.length > 0,
+      billsMinor: bills.reduce((sum, item) => sum + item.amount_minor, 0),
     };
   });
   const selectedDayItems = itemsByDate.get(selectedCalendarDay) ?? [];
@@ -2241,6 +2198,8 @@ function AnalyticsScreen({ items, categories: categoryList, recurringTransaction
   const selectedDaySpent = filteredTotal(selectedDayItems);
   const selectedDayIncome = selectedDayItems.filter(item => item.kind === 'income').reduce((sum, item) => sum + item.amount_minor, 0);
   const selectedDayBillsTotal = selectedDayBills.reduce((sum, item) => sum + item.amount_minor, 0);
+  const selectedDayNet = selectedDayIncome - selectedDaySpent;
+  const selectedCalendarDate = new Date(`${selectedCalendarDay}T12:00:00`);
   const reportItems = items.filter(item => { const date = new Date(item.occurred_at); return date >= range.start && date < range.through; });
   const report: SpendingReport = createSpendingReport({
     period,
@@ -2254,9 +2213,9 @@ function AnalyticsScreen({ items, categories: categoryList, recurringTransaction
     transactions: reportItems.map(item => ({
       id: item.id,
       occurredAt: item.occurred_at,
-      categoryId: item.category_id,
-      category: item.category_name,
-      emoji: item.emoji,
+      categoryId: item.kind === 'income' ? 'income' : item.category_id,
+      category: item.kind === 'income' ? 'Income' : item.category_name,
+      emoji: item.kind === 'income' ? '💰' : item.emoji,
       note: item.note,
       amountMinor: item.amount_minor,
       kind: item.kind,
@@ -2290,9 +2249,9 @@ function AnalyticsScreen({ items, categories: categoryList, recurringTransaction
     }).map(item => ({
       id: item.id,
       occurredAt: item.occurred_at,
-      categoryId: item.category_id,
-      category: item.category_name,
-      emoji: item.emoji,
+      categoryId: item.kind === 'income' ? 'income' : item.category_id,
+      category: item.kind === 'income' ? 'Income' : item.category_name,
+      emoji: item.kind === 'income' ? '💰' : item.emoji,
       note: item.note,
       amountMinor: item.amount_minor,
       kind: item.kind,
@@ -2325,7 +2284,34 @@ function AnalyticsScreen({ items, categories: categoryList, recurringTransaction
     </View>
     <View style={s.spendingCards}>
       <View style={[s.spendingCard, s.spendingCardRefined]}><Text style={[s.spendingCardLabel, s.spendingCardLabelRefined]}>{labels[period]}</Text><Text style={s.spendingCardValue}>{money(spent, currencyCode)}</Text></View>
-      <Pressable accessibilityRole="button" accessibilityLabel="Open settings" onPress={onOpenSettings} style={[s.spendingCard, s.spendingCardRefined]}><Text style={[s.spendingCardLabel, s.spendingCardLabelRefined]}>Budget left</Text><Text style={s.spendingCardValue}>{remaining === null ? '—' : money(remaining, currencyCode)}</Text></Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={budget.monthlyBudgetMinor === null ? 'Set monthly budget' : 'Edit monthly budget'}
+        accessibilityHint="Opens monthly budget settings"
+        onPress={onEditBudget}
+        style={({ pressed }) => [s.spendingCard, s.spendingCardRefined, s.budgetDashboardCard, pressed && s.budgetDashboardCardPressed]}
+      >
+        <View style={s.budgetDashboardHeading}>
+          <Text style={s.spendingCardLabelRefined}>Budget left</Text>
+          <Text style={s.budgetDashboardShortcut}>›</Text>
+        </View>
+        <Text numberOfLines={1} adjustsFontSizeToFit style={[s.spendingCardValue, isOverBudget && s.spendingOver]}>{remaining === null ? '—' : money(remaining, currencyCode)}</Text>
+        <View
+          accessibilityRole="progressbar"
+          accessibilityLabel="Monthly budget used"
+          accessibilityValue={{ min: 0, max: 100, now: Math.round(budgetProgress * 100) }}
+          style={s.budgetProgressTrack}
+        >
+          <View style={[s.budgetProgressFill, isOverBudget && s.budgetProgressOver, { width: `${budgetProgress * 100}%` }]} />
+        </View>
+        <Text style={[s.budgetDashboardCaption, isOverBudget && s.spendingOver]}>
+          {remaining === null
+            ? 'Set a monthly limit in Settings'
+            : isOverBudget
+              ? `${money(Math.abs(remaining), currencyCode)} over budget · ${budgetUsedPercent}% used`
+              : `${budgetUsedPercent}% used this budget cycle`}
+        </Text>
+      </Pressable>
     </View>
     <View style={s.cashFlowSummary}><View><Text style={s.spendingCardLabelRefined}>Income</Text><Text style={s.cashFlowValue}>{money(income, currencyCode)}</Text></View><View style={s.cashFlowDivider} /><View><Text style={s.spendingCardLabelRefined}>Net cash flow</Text><Text style={[s.cashFlowValue, income - spent < 0 && s.spendingOver]}>{money(income - spent, currencyCode)}</Text></View></View>
     {period === 'Month' && spendingComparison && <Text style={s.comparisonHint}>
@@ -2344,22 +2330,53 @@ function AnalyticsScreen({ items, categories: categoryList, recurringTransaction
       </Text>
     </View>
     <View style={s.cashFlowCalendarCard}>
-      <View style={s.calendarHeader}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Previous calendar month" onPress={() => { const month = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() - 1, 1); setCalendarMonth(month); setSelectedCalendarDay(localISODate(month)); }} style={s.calendarMonthButton}><Text style={s.calendarArrow}>‹</Text></Pressable>
-        <Text style={s.calendarMonthTitle}>{calendarMonth.toLocaleDateString('en', { month: 'long', year: 'numeric' })}</Text>
-        <Pressable accessibilityRole="button" accessibilityLabel="Next calendar month" onPress={() => { const month = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + 1, 1); setCalendarMonth(month); setSelectedCalendarDay(localISODate(month)); }} style={s.calendarMonthButton}><Text style={s.calendarArrow}>›</Text></Pressable>
+      <View>
+        <Text style={s.categoryAnalyticsTitle}>Cash flow calendar</Text>
+        <Text style={s.categoryAnalyticsSubtitle}>Select a day to see income, spending, net flow, and planned bills.</Text>
       </View>
-      <Text style={s.categoryAnalyticsSubtitle}>Cash-flow calendar · past transactions and scheduled bills</Text>
+      <View style={s.calendarHeader}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Previous calendar month" onPress={() => { const month = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() - 1, 1); setCalendarMonth(month); setSelectedCalendarDay(localISODate(month)); }} style={s.calendarMonthButtonLarge}><Text style={s.calendarArrow}>‹</Text></Pressable>
+        <Text style={s.calendarMonthTitle}>{calendarMonth.toLocaleDateString('en', { month: 'long', year: 'numeric' })}</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Next calendar month" onPress={() => { const month = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + 1, 1); setCalendarMonth(month); setSelectedCalendarDay(localISODate(month)); }} style={s.calendarMonthButtonLarge}><Text style={s.calendarArrow}>›</Text></Pressable>
+      </View>
       <View style={s.cashCalendarGrid}>
-        {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((day, index) => <Text key={`calendar-week-${index}`} style={s.weekday}>{day}</Text>)}
+        {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((day, index) => <Text key={`calendar-week-${index}`} style={s.weekday}>{day}</Text>)}
         {Array.from({ length: calendarOffset }, (_, index) => <View key={`calendar-empty-${index}`} style={s.calendarCell} />)}
-        {calendarCells.filter((cell): cell is NonNullable<typeof cell> => cell !== null).map(cell => <Pressable key={cell.dateISO} accessibilityRole="button" accessibilityLabel={`${cell.dateISO}${cell.spentMinor ? `, spending ${money(cell.spentMinor, currencyCode)}` : ''}${cell.incomeMinor ? `, income ${money(cell.incomeMinor, currencyCode)}` : ''}${cell.hasBill ? ', scheduled payment due' : ''}`} onPress={() => setSelectedCalendarDay(cell.dateISO)} style={[s.calendarCell, selectedCalendarDay === cell.dateISO && s.calendarCellSelected, cell.dateISO === todayISO && s.calendarToday]}>
+        {calendarCells.filter((cell): cell is NonNullable<typeof cell> => cell !== null).map(cell => <Pressable key={cell.dateISO} accessibilityRole="button" accessibilityState={{ selected: selectedCalendarDay === cell.dateISO }} accessibilityLabel={`${new Date(`${cell.dateISO}T12:00:00`).toLocaleDateString('en', { weekday: 'long', month: 'long', day: 'numeric' })}${cell.hasSpending ? `, net spending ${money(cell.spentMinor, currencyCode)}` : ''}${cell.incomeMinor ? `, income ${money(cell.incomeMinor, currencyCode)}` : ''}${cell.hasBill ? `, scheduled bills ${money(cell.billsMinor, currencyCode)}` : ''}`} onPress={() => setSelectedCalendarDay(cell.dateISO)} style={[s.calendarCell, selectedCalendarDay === cell.dateISO && s.calendarCellSelected, cell.dateISO === todayISO && s.calendarToday]}>
           <Text style={[s.calendarCellText, selectedCalendarDay === cell.dateISO && s.calendarCellTextSelected]}>{cell.day}</Text>
-          <View style={s.calendarIndicators}>{cell.spentMinor > 0 && <View style={[s.calendarDot, s.calendarSpendDot]} />}{cell.incomeMinor > 0 && <View style={[s.calendarDot, s.calendarIncomeDot]} />}{cell.hasBill && <View style={[s.calendarDot, s.calendarBillDot]} />}</View>
+          <View style={s.calendarIndicators}>{cell.hasSpending && <View style={[s.calendarDot, s.calendarSpendDot]} />}{cell.incomeMinor > 0 && <View style={[s.calendarDot, s.calendarIncomeDot]} />}{cell.hasBill && <View style={[s.calendarDot, s.calendarBillDot]} />}</View>
         </Pressable>)}
       </View>
-      <View style={s.calendarLegend}><Text style={s.calendarLegendItem}>● Spending</Text><Text style={s.calendarLegendItem}>● Income</Text><Text style={s.calendarLegendItem}>● Bill</Text></View>
-      <View style={s.calendarDaySummary}><Text style={s.categoryAnalyticsName}>{new Date(`${selectedCalendarDay}T12:00:00`).toLocaleDateString('en', { month: 'short', day: 'numeric' })}</Text><Text style={s.calendarSummaryValue}>Spent {money(selectedDaySpent, currencyCode)} · Income {money(selectedDayIncome, currencyCode)} · Bills {money(selectedDayBillsTotal, currencyCode)}</Text></View>
+      <View style={s.calendarLegend}>
+        <View style={s.calendarLegendEntry}><View style={[s.calendarLegendSwatch, s.calendarSpendDot]} /><Text style={s.calendarLegendText}>Net spending</Text></View>
+        <View style={s.calendarLegendEntry}><View style={[s.calendarLegendSwatch, s.calendarIncomeDot]} /><Text style={s.calendarLegendText}>Income</Text></View>
+        <View style={s.calendarLegendEntry}><View style={[s.calendarLegendSwatch, s.calendarBillDot]} /><Text style={s.calendarLegendText}>Scheduled bill</Text></View>
+      </View>
+      <View style={[s.calendarDaySummary, s.calendarDaySummaryPanel]}>
+        <View>
+          <Text style={s.calendarSummaryEyebrow}>SELECTED DAY</Text>
+          <Text style={s.calendarSummaryDate}>{selectedCalendarDate.toLocaleDateString('en', { weekday: 'long', month: 'short', day: 'numeric', year: selectedCalendarDate.getFullYear() === now.getFullYear() ? undefined : 'numeric' })}</Text>
+        </View>
+        <View style={s.calendarSummaryRows}>
+          <View style={s.calendarMetricRow}>
+            <View style={s.calendarMetricLabelRow}><View style={[s.calendarLegendSwatch, s.calendarIncomeDot]} /><Text style={s.calendarMetricLabel}>Income</Text></View>
+            <Text style={[s.calendarMetricValue, s.calendarIncomeValue]}>{money(selectedDayIncome, currencyCode)}</Text>
+          </View>
+          <View style={s.calendarMetricRow}>
+            <View style={s.calendarMetricLabelRow}><View style={[s.calendarLegendSwatch, s.calendarSpendDot]} /><Text style={s.calendarMetricLabel}>Net spending</Text></View>
+            <Text style={[s.calendarMetricValue, selectedDaySpent < 0 ? s.calendarIncomeValue : s.calendarSpendingValue]}>{money(selectedDaySpent, currencyCode)}</Text>
+          </View>
+          <View style={[s.calendarMetricRow, s.calendarMetricTotal]}>
+            <Text style={s.calendarMetricTotalLabel}>Net cash flow</Text>
+            <Text style={[s.calendarMetricValue, selectedDayNet < 0 ? s.spendingOver : s.calendarIncomeValue]}>{money(selectedDayNet, currencyCode)}</Text>
+          </View>
+          <View style={s.calendarMetricRow}>
+            <View style={s.calendarMetricLabelRow}><View style={[s.calendarLegendSwatch, s.calendarBillDot]} /><Text style={s.calendarMetricLabel}>Scheduled bills</Text></View>
+            <Text style={[s.calendarMetricValue, s.calendarBillValue]}>{selectedDayBills.length ? money(selectedDayBillsTotal, currencyCode) : 'None'}</Text>
+          </View>
+        </View>
+        <Text style={s.calendarSummaryNote}>Net cash flow = income - net spending. Net spending includes refunds as offsets. Scheduled bills are plans and are not included.</Text>
+      </View>
     </View>
     {period === 'Month' && categoryBudgets.length > 0 && <View style={s.categoryAnalyticsCard}>
       <View style={s.categoryAnalyticsHeading}><View><Text style={s.categoryAnalyticsTitle}>Category budgets</Text><Text style={s.categoryAnalyticsSubtitle}>Current budget cycle</Text></View><Pressable accessibilityRole="button" onPress={onOpenSettings}><Text style={s.quickSettingsActionText}>Manage ›</Text></Pressable></View>
@@ -2446,13 +2463,13 @@ function DatePickerModal({ visible, selected, cursor, setCursor, onClose, onSele
 }
 
 const s = StyleSheet.create({
-      quickFavoriteDisabled: { opacity: 0.4 },  quickFavoriteList: { gap: 7, paddingRight: 20 }, quickFavoriteChip: { maxWidth: 250, minHeight: 34, justifyContent: 'center', paddingHorizontal: 11, borderRadius: 13, backgroundColor: '#171A20', borderWidth: 1, borderColor: '#FFFFFF16' }, quickFavoriteChipText: { color: colors.text, fontSize: 12, fontWeight: '600' },
+      actionDisabled: { opacity: 0.4 },
   wizardFrame: { flex: 1, justifyContent: 'center', gap: 12 }, wizardTop: { minHeight: 60, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, wizardHeading: { gap: 3 }, wizardStepCount: { color: colors.muted, fontSize: 10, fontWeight: '800', letterSpacing: 1.4 }, wizardTitle: { color: colors.text, fontSize: 24, fontWeight: '800' }, wizardOptionsButton: { minHeight: 40, paddingHorizontal: 14, justifyContent: 'center', borderRadius: 14, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line }, wizardProgress: { flexDirection: 'row', gap: 6 }, wizardProgressSegment: { flex: 1, height: 4, borderRadius: 3, backgroundColor: '#FFFFFF1A' }, wizardProgressActive: { backgroundColor: colors.teal }, wizardCard: { flex: 1, minHeight: 0, overflow: 'hidden' }, wizardPrompt: { color: colors.text, fontSize: 16, fontWeight: '700' }, amountHero: { alignItems: 'center', gap: 2 }, amountPrompt: { color: colors.muted, fontSize: 16, fontWeight: '600' }, wizardAmount: { color: colors.text, fontSize: 54, fontWeight: '800', textAlign: 'center', fontVariant: ['tabular-nums'] }, dateQuickRow: { flexDirection: 'row', gap: 8 }, dateQuickOption: { flex: 1, minHeight: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: colors.surface, borderWidth: 1, borderColor: '#FFFFFF12' }, dateQuickOptionSelected: { backgroundColor: '#18332F', borderColor: colors.teal }, dateQuickText: { color: colors.muted, fontSize: 12, fontWeight: '700' }, dateQuickTextSelected: { color: colors.text }, wizardDivider: { height: StyleSheet.hairlineWidth, backgroundColor: '#FFFFFF20' }, wizardHelp: { color: colors.muted, fontSize: 13 },   categoryGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: 8, paddingVertical: 2 }, categoryGridOption: { width: '48%', minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 12, borderRadius: 16, backgroundColor: colors.surface, borderWidth: 1, borderColor: '#FFFFFF12' }, categoryGridOptionSelected: { backgroundColor: '#18332F', borderColor: colors.teal }, categoryGridEmoji: { fontSize: 20 }, categoryGridLabel: { flex: 1, color: colors.text, fontSize: 13, fontWeight: '700' }, categoryGridLabelSelected: { color: colors.teal }, categoryGridCheck: { color: colors.teal, fontSize: 15, fontWeight: '800' }, categoryGridAddButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: 15, borderWidth: 1, borderStyle: 'dashed', borderColor: colors.teal, backgroundColor: '#153B381C' }, categoryGridAddIcon: { color: colors.teal, fontSize: 19, fontWeight: '700' }, categoryGridAddLabel: { color: colors.teal, fontSize: 13, fontWeight: '700' }, wizardNavigation: { minHeight: 52, flexDirection: 'row', gap: 10 }, wizardBackButton: { minWidth: 90, minHeight: 52, alignItems: 'center', justifyContent: 'center', borderRadius: 15, backgroundColor: colors.surface }, wizardBackText: { color: colors.text, fontSize: 15, fontWeight: '700' }, wizardNextButton: { flex: 1, minHeight: 52, alignItems: 'center', justifyContent: 'center', borderRadius: 15, backgroundColor: colors.teal }, wizardNextDisabled: { backgroundColor: '#303238' }, wizardNextText: { color: '#10221E', fontSize: 15, fontWeight: '800' }, wizardNextDisabledText: { color: colors.muted },
           
   addSectionLabel: { color: colors.muted, fontSize: 12, fontWeight: '700' }, addNoteInput: { minHeight: 46, paddingHorizontal: 13, borderRadius: 14, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.surface, color: colors.text, fontSize: 14 }, addNoteInputCompact: { minHeight: 42 },  paymentHint: { color: colors.muted, fontSize: 11 }, addPaymentRow: { gap: 8 }, addPaymentRowVertical: { flexDirection: 'column' }, addPaymentOption: { flex: 1, minHeight: 50, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: 14, backgroundColor: colors.surface, borderWidth: 1, borderColor: '#FFFFFF12' }, addPaymentOptionCompact: { minHeight: 46 }, addPaymentOptionVertical: { flex: 0, minHeight: 58, justifyContent: 'flex-start', paddingHorizontal: 14, gap: 12 }, addPaymentIcon: { color: colors.muted, fontSize: 15, fontWeight: '800' }, addPaymentTextGroup: { gap: 2 }, addPaymentText: { color: colors.muted, fontSize: 12, fontWeight: '700' }, addPaymentTextLarge: { fontSize: 14 }, addPaymentDescription: { color: colors.muted, fontSize: 11 }, addPaymentTextSelected: { color: colors.text }, paymentCardActive: { backgroundColor: '#152A45', borderColor: '#4C9AFF' }, paymentCardIcon: { color: '#75B6FF' }, paymentCashActive: { backgroundColor: '#153A2B', borderColor: '#39B978' }, paymentCashIcon: { color: '#59D394' }, paymentOnlineActive: { backgroundColor: '#302443', borderColor: '#A67AF0' }, paymentOnlineIcon: { color: '#C09BFF' },
       
    moreOptionsTitle: { color: colors.teal, fontSize: 13, fontWeight: '700' },  
-  favoriteSettingsRow: { minHeight: 64, flexDirection: 'row', alignItems: 'center', paddingLeft: 16, paddingRight: 8, gap: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#FFFFFF12' }, favoriteSettingsLabel: { flex: 1, color: colors.text, fontSize: 14, lineHeight: 20 }, favoriteRemoveButton: { width: 42, height: 48, alignItems: 'center', justifyContent: 'center' }, favoriteRemoveText: { color: colors.red, fontSize: 28 },
+  favoriteSettingsLabel: { flex: 1, color: colors.text, fontSize: 14, lineHeight: 20 }, favoriteRemoveButton: { width: 42, height: 48, alignItems: 'center', justifyContent: 'center' }, favoriteRemoveText: { color: colors.red, fontSize: 28 },
   settingsSwitchRow: { flexDirection: 'row', alignItems: 'center' },
   goalSettingsRow: { minHeight: 84, flexDirection: 'row', alignItems: 'center', paddingLeft: 14, paddingRight: 6, gap: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#FFFFFF12' }, goalSettingsMain: { flex: 1, minHeight: 76, justifyContent: 'center', gap: 8 }, goalEditTarget: { gap: 7 }, goalActions: { flexDirection: 'row', alignItems: 'center', gap: 8 }, goalActionButton: { minHeight: 34, paddingHorizontal: 10, justifyContent: 'center', borderRadius: 12, backgroundColor: '#FFFFFF0C' }, goalActionText: { color: colors.teal, fontSize: 12, fontWeight: '700' }, goalSettingsLine: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }, goalPercent: { color: colors.teal, fontSize: 13, fontWeight: '800' }, goalTrack: { height: 7, borderRadius: 8, overflow: 'hidden', backgroundColor: '#FFFFFF12' }, goalFill: { backgroundColor: colors.teal }, goalRemoveButton: { width: 36, height: 40, alignItems: 'center', justifyContent: 'center' }, goalModalContent: { flexGrow: 1, justifyContent: 'center', alignItems: 'center', padding: 20 }, contributionHistoryCard: { width: '100%', maxWidth: 440, maxHeight: '80%', backgroundColor: '#202023F2', borderRadius: 26, borderWidth: 1, borderColor: '#FFFFFF22', padding: 22, gap: 14 }, contributionHistoryList: { flexGrow: 0, maxHeight: 400 }, contributionHistoryRow: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#FFFFFF12' },
   moreOptionsSheet: { backgroundColor: '#202023F2', borderTopLeftRadius: 26, borderTopRightRadius: 26, padding: 20, paddingBottom: 28, gap: 14, maxHeight: '82%' }, moreOptionsHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, optionGroup: { gap: 7 }, optionLabel: { color: colors.muted, fontSize: 12, fontWeight: '700' }, moreOptionsDone: { minHeight: 50, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: colors.teal }, moreOptionsDoneText: { color: '#10221E', fontSize: 15, fontWeight: '800' },
@@ -2462,6 +2479,62 @@ const s = StyleSheet.create({
   settingsHeaderRefined: { minHeight: 82, justifyContent: 'flex-start', paddingHorizontal: 72 },
   spendingCardRefined: { backgroundColor: '#171A20', borderWidth: 1, borderColor: '#FFFFFF12', borderRadius: 22 },
   spendingCardLabelRefined: { color: colors.muted, fontSize: 13, fontWeight: '600' },
+  budgetDashboardCard: { minHeight: 142, justifyContent: 'space-between', gap: 10, paddingHorizontal: 12 },
+  budgetDashboardCardPressed: { opacity: 0.8, transform: [{ scale: 0.99 }] },
+  budgetDashboardHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  budgetDashboardShortcut: { color: colors.teal, fontSize: 24, lineHeight: 26, fontWeight: '500' },
+  budgetProgressTrack: { height: 7, borderRadius: 5, overflow: 'hidden', backgroundColor: '#FFFFFF16' },
+  budgetProgressFill: { height: '100%', borderRadius: 5, backgroundColor: colors.teal },
+  budgetProgressOver: { backgroundColor: colors.red },
+  budgetDashboardCaption: { color: colors.muted, fontSize: 11, lineHeight: 15 },
+  savingsOverviewCard: { padding: 16, gap: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#FFFFFF16' },
+  savingsOverviewHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  savingsOverviewEyebrow: { color: colors.muted, fontSize: 10, fontWeight: '800', letterSpacing: 1.1 },
+  savingsOverviewAmount: { color: colors.text, fontSize: 22, fontWeight: '800', marginTop: 4 },
+  savingsOverviewPercent: { color: colors.teal, fontSize: 22, fontWeight: '800' },
+  savingsOverviewTrack: { height: 8, borderRadius: 6, overflow: 'hidden', backgroundColor: '#FFFFFF14' },
+  savingsOverviewFill: { height: '100%', borderRadius: 6, backgroundColor: colors.teal },
+  savingsOverviewFootnote: { color: colors.muted, fontSize: 12, lineHeight: 17 },
+  savingsEmptyState: { alignItems: 'center', paddingHorizontal: 22, paddingVertical: 24, gap: 8 },
+  savingsEmptyIcon: { color: colors.teal, fontSize: 38, fontWeight: '500' },
+  savingsEmptyTitle: { color: colors.text, fontSize: 16, fontWeight: '800' },
+  savingsEmptyDescription: { color: colors.muted, fontSize: 13, lineHeight: 19, textAlign: 'center' },
+  goalSettingsRowRefined: { minHeight: 0, paddingVertical: 14, paddingHorizontal: 14 },
+  goalModalShade: { flex: 1, backgroundColor: '#000B', paddingHorizontal: 20 },
+  goalModalScroll: { flex: 1, width: '100%' },
+  goalModalContentResponsive: { flexGrow: 1, justifyContent: 'center', alignItems: 'stretch', paddingVertical: 24 },
+  goalModalCard: { width: '100%', maxWidth: 440, alignSelf: 'center', flexShrink: 1 },
+  goalEditPressed: { opacity: 0.78 },
+  goalActionsRefined: { flexWrap: 'wrap' },
+  goalTitleGroup: { flex: 1, gap: 3 },
+  goalStatus: { color: colors.muted, fontSize: 11, fontWeight: '600' },
+  goalStatusComplete: { color: colors.teal },
+  goalDateButton: { minHeight: 50, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingHorizontal: 13, borderRadius: 14, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.surface },
+  goalDateButtonText: { color: colors.text, fontSize: 13, fontWeight: '600' },
+  goalAmountLine: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
+  goalAmountText: { color: colors.muted, fontSize: 11, fontWeight: '600' },
+  goalActionPrimary: { minHeight: 44, paddingHorizontal: 10, justifyContent: 'center', borderRadius: 13, backgroundColor: '#153B38', borderWidth: 1, borderColor: '#55D6C244' },
+  goalActionPrimaryText: { color: colors.teal, fontSize: 11, fontWeight: '800' },
+  goalHistoryButton: { minHeight: 44, paddingHorizontal: 12, justifyContent: 'center', borderRadius: 13, backgroundColor: '#FFFFFF0C' },
+  goalRemoveButtonAccessible: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  calendarMonthButtonLarge: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 15, backgroundColor: '#FFFFFF0A' },
+  calendarLegendEntry: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  calendarLegendSwatch: { width: 7, height: 7, borderRadius: 4 },
+  calendarLegendText: { color: colors.muted, fontSize: 11, fontWeight: '600' },
+  calendarDaySummaryPanel: { padding: 14, borderRadius: 16, backgroundColor: '#FFFFFF08', borderWidth: 1, borderColor: '#FFFFFF10' },
+  calendarSummaryEyebrow: { color: colors.muted, fontSize: 10, fontWeight: '800', letterSpacing: 1.1 },
+  calendarSummaryDate: { color: colors.text, fontSize: 16, fontWeight: '800', marginTop: 3 },
+  calendarSummaryRows: { gap: 2 },
+  calendarMetricRow: { minHeight: 32, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  calendarMetricLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  calendarMetricLabel: { color: colors.muted, fontSize: 13 },
+  calendarMetricValue: { color: colors.text, fontSize: 13, fontWeight: '700' },
+  calendarIncomeValue: { color: colors.teal },
+  calendarSpendingValue: { color: '#F3A46F' },
+  calendarBillValue: { color: '#77B8FF' },
+  calendarMetricTotal: { minHeight: 40, marginTop: 4, paddingTop: 7, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#FFFFFF20' },
+  calendarMetricTotalLabel: { color: colors.text, fontSize: 14, fontWeight: '800' },
+  calendarSummaryNote: { color: colors.muted, fontSize: 11, lineHeight: 16, marginTop: 2 },
   spendingPeriodActiveRefined: { backgroundColor: colors.teal, borderWidth: 1, borderColor: '#98F2DE' },
   spendingPeriodTextActiveRefined: { color: '#10221E', fontWeight: '800' },
   reportExportCard: { marginTop: 18, padding: 16, borderRadius: 20, backgroundColor: '#151517E8', borderWidth: 1, borderColor: '#FFFFFF18', gap: 13 }, reportExportHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, reportExportTitle: { color: colors.text, fontSize: 15, fontWeight: '800' }, reportExportSubtitle: { color: colors.muted, fontSize: 12, marginTop: 3 }, reportExportIcon: { color: colors.teal, fontSize: 22 }, reportExportActions: { flexDirection: 'row', gap: 10 }, reportExportButton: { flex: 1, minHeight: 48, borderRadius: 15, backgroundColor: '#FFFFFF0C', borderWidth: 1, borderColor: '#FFFFFF1A', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }, reportPdfButton: { backgroundColor: '#173A36', borderColor: '#55D6C244' }, reportExportButtonIcon: { color: colors.teal, fontSize: 18 }, reportExportButtonText: { color: colors.text, fontSize: 14, fontWeight: '700' }, reportExportNote: { color: colors.muted, fontSize: 11, lineHeight: 16 }, analyticsChartsRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, paddingVertical: 4 }, analyticsLegend: { flex: 1, gap: 12 }, analyticsLegendRow: { flexDirection: 'row', alignItems: 'center', gap: 6 }, analyticsLegendDot: { width: 8, height: 8, borderRadius: 5 }, analyticsLegendName: { flex: 1, color: colors.muted, fontSize: 12 }, analyticsLegendAmount: { color: colors.text, fontSize: 12, fontWeight: '700' },
@@ -2484,7 +2557,7 @@ const s = StyleSheet.create({
   categorySelected: { backgroundColor: '#18332F', borderColor: '#4FAE9B' }, categoryLabel: { color: colors.text, fontSize: 15, fontWeight: '700' },
      dateText: { color: colors.text, fontSize: 14, fontWeight: '600' },
         
-  keypad: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'space-between' }, key: { width: '31%', height: 80, borderRadius: 21, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#FFFFFF08' }, keyPressed: { backgroundColor: colors.pressed, transform: [{ scale: 0.97 }] }, keySpecial: { backgroundColor: '#1B1D22' }, keyText: { color: colors.text, fontSize: 35, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  keypad: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'space-between' }, key: { width: '31%', height: 80, borderRadius: 23, backgroundColor: '#191C22', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#FFFFFF12', shadowColor: '#000000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.2, shadowRadius: 8, elevation: 3 }, keyPressed: { backgroundColor: '#153B38', borderColor: colors.teal, transform: [{ scale: 0.96 }] }, keySpecial: { backgroundColor: '#202329' }, keyText: { color: colors.text, fontSize: 39, fontWeight: '600', fontVariant: ['tabular-nums'] },
      
   tabBar: { height: 70, marginHorizontal: 16, marginBottom: 7, borderRadius: 28, backgroundColor: '#15171CDB', borderWidth: 1, borderColor: '#FFFFFF1A', flexDirection: 'row', justifyContent: 'space-around', alignItems: 'center', overflow: 'hidden' }, tabButton: { flex: 1, height: 58, marginHorizontal: 4, borderRadius: 23, alignItems: 'center', justifyContent: 'center', gap: 3 }, tabButtonActive: { backgroundColor: '#FFFFFF10' }, tabText: { color: colors.muted, fontSize: 11, fontWeight: '600' }, selectedTab: { color: colors.teal, fontWeight: '800' },
   header: { minHeight: 82, paddingHorizontal: 24, flexDirection: 'row', justifyContent: 'flex-start', alignItems: 'center' }, title: { color: colors.text, fontWeight: '800', fontSize: 31, letterSpacing: -0.5 }, settingsButton: { position: 'absolute', right: 18, width: 46, height: 46, alignItems: 'center', justifyContent: 'center', borderRadius: 23, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line }, slidersIcon: { width: 24, gap: 8 }, sliderTrack: { width: 24, height: 2, backgroundColor: colors.text, borderRadius: 1 }, sliderKnob: { position: 'absolute', top: -3, width: 8, height: 8, borderRadius: 4, backgroundColor: colors.teal },

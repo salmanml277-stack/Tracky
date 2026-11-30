@@ -45,7 +45,7 @@ export async function initializeDatabase(db: SQLiteDatabase) {
       amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),
       category_id TEXT NOT NULL REFERENCES categories(id),
       note TEXT,
-      kind TEXT NOT NULL DEFAULT 'expense' CHECK (kind IN ('expense', 'credit')),
+      kind TEXT NOT NULL DEFAULT 'expense' CHECK (kind IN ('expense', 'credit', 'income')),
       created_at TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS savings_goals (
@@ -79,6 +79,25 @@ export async function initializeDatabase(db: SQLiteDatabase) {
       value TEXT
     );
   `);
+  const favoriteSchema = await db.getFirstAsync<{ sql: string }>(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'quick_favorites'`);
+  if (favoriteSchema?.sql && !favoriteSchema.sql.includes("'income'")) {
+    await db.withTransactionAsync(async () => {
+      await db.execAsync(`
+        CREATE TABLE quick_favorites_new (
+          id TEXT PRIMARY KEY NOT NULL,
+          amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),
+          category_id TEXT NOT NULL REFERENCES categories(id),
+          note TEXT,
+          kind TEXT NOT NULL DEFAULT 'expense' CHECK (kind IN ('expense', 'credit', 'income')),
+          created_at TEXT NOT NULL
+        );
+        INSERT INTO quick_favorites_new (id, amount_minor, category_id, note, kind, created_at)
+          SELECT id, amount_minor, category_id, note, kind, created_at FROM quick_favorites;
+        DROP TABLE quick_favorites;
+        ALTER TABLE quick_favorites_new RENAME TO quick_favorites;
+      `);
+    });
+  }
   const columns = await db.getAllAsync<{ name: string }>('PRAGMA table_info(expenses)');
   const existingColumns = new Set(columns.map(column => column.name));
   if (!existingColumns.has('archived_at')) await db.execAsync('ALTER TABLE expenses ADD COLUMN archived_at TEXT');
@@ -235,7 +254,7 @@ export type LocalBackup = {
     categories: Array<{ id: string; name: string; emoji: string; color: string; sort_order: number; is_default: number; is_active: number; monthly_budget_minor: number | null }>;
     expenses: Array<{ id: string; amount_minor: number; category_id: string; note: string | null; occurred_at: string; created_at: string; kind: TransactionKind; payment_method?: PaymentMethod; split_group_id?: string | null; archived_at: string | null; deleted_at: string | null }>;
     recurring_transactions?: Array<{ id: string; amount_minor: number; category_id: string; note: string | null; frequency: RecurrenceFrequency; next_due_on: string; anchor_day: number; created_at: string }>;
-    quick_favorites?: Array<{ id: string; amount_minor: number; category_id: string; note: string | null; kind: 'expense' | 'credit'; created_at: string }>;
+    quick_favorites?: Array<{ id: string; amount_minor: number; category_id: string; note: string | null; kind: 'expense' | 'credit' | 'income'; created_at: string }>;
     savings_goals?: Array<{ id: string; title: string; target_minor: number; saved_minor: number; deadline_on: string | null; created_at: string }>;
     savings_contributions?: Array<{ id: string; goal_id: string; amount_minor: number; contributed_on: string; note: string | null; created_at: string }>;
     csv_import_profiles?: Array<{ id: string; name: string; headers_signature: string; headers_json: string; mapping_json: string; date_format: CsvDateFormat; created_at: string }>;
@@ -283,7 +302,7 @@ export function validateLocalBackup(input: unknown): asserts input is LocalBacku
   }
   const favoriteIds = new Set<string>();
   for (const favorite of quickFavorites ?? []) {
-    if (!isRecord(favorite) || typeof favorite.id !== 'string' || !favorite.id || favoriteIds.has(favorite.id) || typeof favorite.amount_minor !== 'number' || !Number.isSafeInteger(favorite.amount_minor) || favorite.amount_minor <= 0 || typeof favorite.category_id !== 'string' || !ids.has(favorite.category_id) || (favorite.kind !== 'expense' && favorite.kind !== 'credit') || !(favorite.note === null || (typeof favorite.note === 'string' && favorite.note.length <= 140)) || typeof favorite.created_at !== 'string' || Number.isNaN(Date.parse(favorite.created_at))) throw new Error('A quick favorite in the backup is invalid. Nothing was changed.');
+    if (!isRecord(favorite) || typeof favorite.id !== 'string' || !favorite.id || favoriteIds.has(favorite.id) || typeof favorite.amount_minor !== 'number' || !Number.isSafeInteger(favorite.amount_minor) || favorite.amount_minor <= 0 || typeof favorite.category_id !== 'string' || !ids.has(favorite.category_id) || (favorite.kind !== 'expense' && favorite.kind !== 'credit' && favorite.kind !== 'income') || !(favorite.note === null || (typeof favorite.note === 'string' && favorite.note.length <= 140)) || typeof favorite.created_at !== 'string' || Number.isNaN(Date.parse(favorite.created_at))) throw new Error('A quick favorite in the backup is invalid. Nothing was changed.');
     favoriteIds.add(favorite.id);
   }
   const goalIds = new Set<string>();
@@ -637,7 +656,7 @@ export type QuickFavoriteRow = {
   category_name: string;
   emoji: string;
   note: string | null;
-  kind: 'expense' | 'credit';
+  kind: TransactionKind;
 };
 
 export function getQuickFavorites(db: SQLiteDatabase) {
@@ -651,9 +670,9 @@ export function getQuickFavorites(db: SQLiteDatabase) {
 
 export async function saveQuickFavorite(
   db: SQLiteDatabase,
-  input: { amountMinor: number; categoryId: string; note: string; kind: 'expense' | 'credit' },
+  input: { amountMinor: number; categoryId: string; note: string; kind: TransactionKind },
 ) {
-  if (!Number.isSafeInteger(input.amountMinor) || input.amountMinor <= 0 || !input.categoryId || input.note.length > 140 || (input.kind !== 'expense' && input.kind !== 'credit')) {
+  if (!Number.isSafeInteger(input.amountMinor) || input.amountMinor <= 0 || !input.categoryId || input.note.length > 140 || !['expense', 'credit', 'income'].includes(input.kind)) {
     throw new Error('The quick favorite details are invalid.');
   }
   const count = await db.getFirstAsync<{ count: number }>(`SELECT COUNT(*) AS count FROM quick_favorites`);
